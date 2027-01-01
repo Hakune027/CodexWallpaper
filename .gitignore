@@ -1,0 +1,11 @@
+node_modules/
+data/
+settings.json
+node.path
+*.exe
+*.pdb
+*.log
+*.tmp
+.env*
+Thumbs.db
+.cw-build-*/
