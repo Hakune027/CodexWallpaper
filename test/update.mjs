@@ -107,6 +107,21 @@ assert(!isAllowedUrl('https://user:pass@api.github.com/repos/Hakune027/CodexWall
   assert.equal(same.status, 'up-to-date');
   assert.equal(same.hasUpdate, false);
 
+  const assetRel = await checkLatestRelease({
+    currentVersion: '1.0.0',
+    fetchImpl: async () =>
+      response(200, {
+        tag_name: 'v1.2.0',
+        zipball_url: 'https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/v1.2.0',
+        assets: [
+          {name: 'CodexWallpaper-v1.2.0.zip', browser_download_url: 'https://github.com/Hakune027/CodexWallpaper/releases/download/v1.2.0/CodexWallpaper-v1.2.0.zip'}
+        ]
+      }),
+    allowProxyFallback: false
+  });
+  assert.equal(assetRel.hasUpdate, true);
+  assert.equal(assetRel.zipUrl, 'https://github.com/Hakune027/CodexWallpaper/releases/download/v1.2.0/CodexWallpaper-v1.2.0.zip');
+
   await assert.rejects(
     checkLatestRelease({
       currentVersion: '1.0.0',

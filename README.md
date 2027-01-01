@@ -55,7 +55,7 @@ node test/ui.mjs
 推荐直接使用 GitHub Actions 一键发版：
 
 1. 将改动推送到 `main` 分支；
-2. 打开 GitHub 仓库的 **Actions → Release → Run workflow**，选择 `patch` / `minor` / `major`（或选 `custom` 填写指定版本号，如首次发布可填 `1.0.0`）；
-3. 工作流会自动更新 `src/update.mjs` 与 `src/Launcher.cs` 中的版本号、在 Windows 环境跑完测试、提交并打 `vX.Y.Z` 标签、发布正式 Release，客户端随后会自动检测到新版本。
+2. 打开 GitHub 仓库的 **Actions → Release → Run workflow**，选择 `patch` / `minor` / `major`（基于已有最新 Tag 自动递增），或选 `custom` 填写指定版本号；
+3. 工作流会在 Windows 环境跑完测试，在临时打包目录写入目标版本号并生成 `CodexWallpaper-vX.Y.Z.zip` 附件，然后直接对当前提交打 `vX.Y.Z` 标签并发布正式 Release——**不会往 `main` 分支推送任何版本号 commit**。客户端会自动优先下载该 Release 附件完成更新。
 
 也可以手动更新 `src/update.mjs` 中的 `VERSION` 并创建对应 Tag（如 `v1.0.1`）的正式 Release。

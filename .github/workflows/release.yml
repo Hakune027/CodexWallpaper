@@ -14,7 +14,7 @@ on:
           - major
           - custom
       version:
-        description: 自定义版本号（仅 bump=custom 时生效，例如 1.0.0 或 v1.0.1）
+        description: 自定义版本号（仅 bump=custom 时生效，例如 1.0.3 或 v1.0.3）
         type: string
         required: false
         default: ''
@@ -51,7 +51,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Resolve version and update source files
+      - name: Resolve target version
         id: ver
         shell: pwsh
         env:
@@ -62,12 +62,25 @@ jobs:
           const fs = require('node:fs');
           const { execFileSync } = require('node:child_process');
 
-          const updatePath = 'src/update.mjs';
-          const launcherPath = 'src/Launcher.cs';
-          const updateSrc = fs.readFileSync(updatePath, 'utf8');
-          const curMatch = updateSrc.match(/export\s+const\s+VERSION\s*=\s*['"](\d+)\.(\d+)\.(\d+)['"]/);
-          if (!curMatch) throw new Error('无法在 src/update.mjs 中找到 VERSION');
-          const cur = [Number(curMatch[1]), Number(curMatch[2]), Number(curMatch[3])];
+          const cmp = (a, b) => {
+            for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+            return 0;
+          };
+
+          const updateSrc = fs.readFileSync('src/update.mjs', 'utf8');
+          const fileMatch = updateSrc.match(/export\s+const\s+VERSION\s*=\s*['"](\d+)\.(\d+)\.(\d+)['"]/);
+          let cur = fileMatch ? [Number(fileMatch[1]), Number(fileMatch[2]), Number(fileMatch[3])] : [0, 0, 0];
+
+          const tags = execFileSync('git', ['tag', '-l'], { encoding: 'utf8' })
+            .split(/\r?\n/)
+            .map(t => t.trim())
+            .filter(Boolean);
+          for (const t of tags) {
+            const m = t.match(/^v(\d+)\.(\d+)\.(\d+)$/);
+            if (!m) continue;
+            const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+            if (cmp(v, cur) > 0) cur = v;
+          }
 
           const bump = (process.env.INPUT_BUMP || 'patch').trim();
           let next;
@@ -76,10 +89,7 @@ jobs:
             const m = raw.match(/^v?(\d+)\.(\d+)\.(\d+)$/);
             if (!m) throw new Error('自定义版本号格式无效，请使用 X.Y.Z 或 vX.Y.Z');
             next = [Number(m[1]), Number(m[2]), Number(m[3])];
-            for (let i = 0; i < 3; i++) {
-              if (next[i] < cur[i]) throw new Error('目标版本不能低于当前版本 ' + cur.join('.'));
-              if (next[i] > cur[i]) break;
-            }
+            if (cmp(next, cur) < 0) throw new Error('目标版本不能低于已有最新版本 ' + cur.join('.'));
           } else if (bump === 'patch') {
             next = [cur[0], cur[1], cur[2] + 1];
           } else if (bump === 'minor') {
@@ -92,28 +102,10 @@ jobs:
 
           const version = next.join('.');
           const tag = 'v' + version;
+          if (tags.includes(tag)) throw new Error('标签 ' + tag + ' 已存在，请使用更高的版本号');
 
-          const existing = execFileSync('git', ['tag', '-l', tag], { encoding: 'utf8' }).trim();
-          if (existing === tag) throw new Error('标签 ' + tag + ' 已存在，请使用更高的版本号');
-
-          const nextUpdateSrc = updateSrc.replace(
-            /export\s+const\s+VERSION\s*=\s*['"]\d+\.\d+\.\d+['"]/,
-            `export const VERSION = '${version}'`
-          );
-          fs.writeFileSync(updatePath, nextUpdateSrc, 'utf8');
-
-          const launcherSrc = fs.readFileSync(launcherPath, 'utf8');
-          const nextLauncherSrc = launcherSrc
-            .replace(/AssemblyVersion\("\d+\.\d+\.\d+\.\d+"\)/, `AssemblyVersion("${version}.0")`)
-            .replace(/AssemblyFileVersion\("\d+\.\d+\.\d+\.\d+"\)/, `AssemblyFileVersion("${version}.0")`);
-          fs.writeFileSync(launcherPath, nextLauncherSrc, 'utf8');
-
-          const dirty = execFileSync('git', ['status', '--porcelain', updatePath, launcherPath], { encoding: 'utf8' }).trim();
-          fs.appendFileSync(
-            process.env.GITHUB_OUTPUT,
-            `version=${version}\ntag=${tag}\nchanged=${dirty ? 'true' : 'false'}\n`
-          );
-          console.log(`Target release: ${tag} (changed=${Boolean(dirty)})`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\n`);
+          console.log(`Latest version: ${cur.join('.')} -> Target release: ${tag}`);
           '@ | node
 
       - name: Run core tests
@@ -126,33 +118,74 @@ jobs:
         if: ${{ !inputs.skip_ui_test }}
         run: node test/ui.mjs
 
-      - name: Commit version bump and push tag
+      - name: Package versioned release archive
+        id: pkg
         shell: pwsh
         env:
+          VERSION: ${{ steps.ver.outputs.version }}
           TAG: ${{ steps.ver.outputs.tag }}
-          CHANGED: ${{ steps.ver.outputs.changed }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ($env:CHANGED -eq "true") {
-            git add src/update.mjs src/Launcher.cs
-            git commit -m "chore: release $env:TAG"
-            git push origin HEAD:main
-          }
-          git tag -a $env:TAG -m "Release $env:TAG"
-          git push origin $env:TAG
+          @'
+          const fs = require('node:fs');
+          const path = require('node:path');
 
-      - name: Create GitHub Release
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const tempRoot = process.env.RUNNER_TEMP;
+          const stageDir = path.join(tempRoot, `CodexWallpaper-${tag}`);
+          fs.rmSync(stageDir, { recursive: true, force: true });
+          fs.mkdirSync(stageDir, { recursive: true });
+
+          const rootFiles = ['setup.mjs', 'install.cmd', 'uninstall.cmd', 'update.cmd', 'README.md', 'logo.svg', '.gitignore', '.gitattributes'];
+          for (const name of rootFiles) {
+            if (fs.existsSync(name)) fs.copyFileSync(name, path.join(stageDir, name));
+          }
+          for (const [sub, re] of [['src', /\.(?:mjs|cs)$/], ['test', /\.mjs$/]]) {
+            if (!fs.existsSync(sub)) continue;
+            fs.mkdirSync(path.join(stageDir, sub), { recursive: true });
+            for (const name of fs.readdirSync(sub)) {
+              if (re.test(name)) fs.copyFileSync(path.join(sub, name), path.join(stageDir, sub, name));
+            }
+          }
+
+          const updatePath = path.join(stageDir, 'src', 'update.mjs');
+          const updateSrc = fs.readFileSync(updatePath, 'utf8').replace(
+            /export\s+const\s+VERSION\s*=\s*['"]\d+\.\d+\.\d+['"]/,
+            `export const VERSION = '${version}'`
+          );
+          fs.writeFileSync(updatePath, updateSrc, 'utf8');
+
+          const launcherPath = path.join(stageDir, 'src', 'Launcher.cs');
+          const launcherSrc = fs.readFileSync(launcherPath, 'utf8')
+            .replace(/AssemblyVersion\("\d+\.\d+\.\d+\.\d+"\)/, `AssemblyVersion("${version}.0")`)
+            .replace(/AssemblyFileVersion\("\d+\.\d+\.\d+\.\d+"\)/, `AssemblyFileVersion("${version}.0")`);
+          fs.writeFileSync(launcherPath, launcherSrc, 'utf8');
+
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `stage_dir=${stageDir}\n`);
+          '@ | node
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = Join-Path $env:RUNNER_TEMP "CodexWallpaper-$env:TAG.zip"
+          if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+          [IO.Compression.ZipFile]::CreateFromDirectory($env:RUNNER_TEMP + "\CodexWallpaper-$env:TAG", $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
+          "zip_path=$zipPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Push tag and create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
+          ZIP_PATH: ${{ steps.pkg.outputs.zip_path }}
           INPUT_NOTES: ${{ github.event.inputs.notes }}
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a $env:TAG -m "Release $env:TAG"
+          git push origin $env:TAG
           if ($env:INPUT_NOTES.Trim()) {
             $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
             [IO.File]::WriteAllText($notesFile, $env:INPUT_NOTES, [Text.UTF8Encoding]::new($false))
-            gh release create $env:TAG --title $env:TAG --notes-file $notesFile --latest
+            gh release create $env:TAG $env:ZIP_PATH --title $env:TAG --notes-file $notesFile --latest
           } else {
-            gh release create $env:TAG --title $env:TAG --generate-notes --latest
+            gh release create $env:TAG $env:ZIP_PATH --title $env:TAG --generate-notes --latest
           }

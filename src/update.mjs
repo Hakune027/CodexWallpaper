@@ -17,7 +17,7 @@ import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 export const REPO = 'Hakune027/CodexWallpaper';
 
 const ALLOWED_HOSTS = new Set([
@@ -314,6 +314,21 @@ async function fetchAllowed(url, {accept, timeoutMs, maxBytes, fetchImpl, allowP
   }
 }
 
+function pickReleaseZip(data) {
+  if (Array.isArray(data.assets)) {
+    const valid = a =>
+      a &&
+      typeof a.name === 'string' &&
+      typeof a.browser_download_url === 'string' &&
+      isAllowedUrl(a.browser_download_url);
+    const preferred =
+      data.assets.find(a => valid(a) && /^CodexWallpaper-.*\.zip$/i.test(a.name)) ||
+      data.assets.find(a => valid(a) && /\.zip$/i.test(a.name));
+    if (preferred) return preferred.browser_download_url;
+  }
+  return typeof data.zipball_url === 'string' && isAllowedUrl(data.zipball_url) ? data.zipball_url : '';
+}
+
 export async function checkLatestRelease({
   repo = REPO,
   currentVersion = VERSION,
@@ -356,7 +371,7 @@ export async function checkLatestRelease({
     return {status: 'none', currentVersion: formatVersion(current), latestVersion: null, hasUpdate: false};
   }
   const latestVersion = formatVersion(parsed);
-  const zipUrl = typeof data.zipball_url === 'string' && isAllowedUrl(data.zipball_url) ? data.zipball_url : '';
+  const zipUrl = pickReleaseZip(data);
   const hasUpdate = compareVersions(parsed, current) > 0;
   if (hasUpdate && !zipUrl) throw Error('Release 缺少可用的压缩包地址');
 
