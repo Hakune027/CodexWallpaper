@@ -9,3 +9,4 @@ node.path
 .env*
 Thumbs.db
 .cw-build-*/
+.cw-update-*/

@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import {join} from 'node:path';
+import {
+  checkLatestRelease,
+  compareVersions,
+  extractZipSafely,
+  isAllowedUrl,
+  loadUpdateState,
+  parseVersion,
+  readInstalledVersion,
+  runUpdate,
+  saveUpdateState
+} from '../src/update.mjs';
+
+function makeZip(entries, zipPath) {
+  const ps = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    'Add-Type -AssemblyName System.IO.Compression',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '$items = ConvertFrom-Json $env:CW_ENTRIES',
+    'if(Test-Path -LiteralPath $env:CW_ZIP){Remove-Item -LiteralPath $env:CW_ZIP -Force}',
+    '$zip = [IO.Compression.ZipFile]::Open($env:CW_ZIP, [IO.Compression.ZipArchiveMode]::Create)',
+    'try {',
+    '  foreach($item in $items){',
+    '    $entry = $zip.CreateEntry($item.name)',
+    '    $bytes = [Convert]::FromBase64String($item.b64)',
+    '    $s = $entry.Open()',
+    '    try { $s.Write($bytes, 0, $bytes.Length) } finally { $s.Close() }',
+    '  }',
+    '} finally { $zip.Dispose() }'
+  ].join(';');
+  const payload = entries.map(({name, content}) => ({
+    name,
+    b64: Buffer.from(content).toString('base64')
+  }));
+  execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop';" + script], {
+    windowsHide: true,
+    env: {...process.env, CW_ZIP: zipPath, CW_ENTRIES: JSON.stringify(payload)}
+  });
+}
+
+function response(status, body = '', headers = {}) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+  const map = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: {get: name => map.get(name.toLowerCase()) ?? null},
+    async arrayBuffer() {
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    }
+  };
+}
+
+// 1. Version parsing & comparison
+assert.deepEqual(parseVersion('v1.2.3'), [1, 2, 3]);
+assert.deepEqual(parseVersion('1.10.0'), [1, 10, 0]);
+assert.equal(parseVersion('v1.2.3-beta.1'), null);
+assert.equal(parseVersion('latest'), null);
+assert.equal(compareVersions('v1.0.1', '1.0.0'), 1);
+assert.equal(compareVersions('v1.10.0', 'v1.2.9'), 1);
+assert.equal(compareVersions('1.0.0', 'v1.0.0'), 0);
+assert.equal(compareVersions('0.9.9', '1.0.0'), -1);
+
+// 2. Host & protocol allowlist
+assert(isAllowedUrl('https://api.github.com/repos/Hakune027/CodexWallpaper/releases/latest'));
+assert(isAllowedUrl('https://codeload.github.com/Hakune027/CodexWallpaper/legacy.zip/refs/tags/v1.1.0'));
+assert(!isAllowedUrl('http://api.github.com/repos/Hakune027/CodexWallpaper/releases/latest'));
+assert(!isAllowedUrl('https://evil.example.com/release.zip'));
+assert(!isAllowedUrl('https://user:pass@api.github.com/repos/Hakune027/CodexWallpaper/releases/latest'));
+
+// 3. Release API edge cases
+{
+  const none = await checkLatestRelease({
+    currentVersion: '1.0.0',
+    fetchImpl: async () => response(404, {message: 'Not Found'}),
+    allowProxyFallback: false
+  });
+  assert.equal(none.status, 'none');
+  assert.equal(none.hasUpdate, false);
+
+  await assert.rejects(
+    checkLatestRelease({
+      currentVersion: '1.0.0',
+      fetchImpl: async () => response(403, {message: 'rate limit'}),
+      allowProxyFallback: false
+    }),
+    /频率受限/
+  );
+
+  const pre = await checkLatestRelease({
+    currentVersion: '1.0.0',
+    fetchImpl: async () => response(200, {tag_name: 'v1.1.0', prerelease: true, zipball_url: 'https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/v1.1.0'}),
+    allowProxyFallback: false
+  });
+  assert.equal(pre.status, 'none');
+
+  const same = await checkLatestRelease({
+    currentVersion: '1.0.0',
+    fetchImpl: async () => response(200, {tag_name: 'v1.0.0', zipball_url: 'https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/v1.0.0'}),
+    allowProxyFallback: false
+  });
+  assert.equal(same.status, 'up-to-date');
+  assert.equal(same.hasUpdate, false);
+
+  await assert.rejects(
+    checkLatestRelease({
+      currentVersion: '1.0.0',
+      fetchImpl: async () => response(302, '', {location: 'https://evil.example.com/fake.json'}),
+      allowProxyFallback: false
+    }),
+    /不允许的下载地址/
+  );
+}
+
+// 4. Zip Slip protection & full end-to-end release update
+const root = fs.mkdtempSync(join(os.tmpdir(), 'cw-update-test-'));
+try {
+  // 4a. Zip Slip rejection
+  const badZip = join(root, 'bad.zip');
+  makeZip([{name: '../escaped.txt', content: 'nope'}], badZip);
+  await assert.rejects(extractZipSafely(badZip, join(root, 'bad-extract')), /越界/);
+
+  // 4b. Full release update
+  const project = join(root, 'app');
+  fs.mkdirSync(join(project, 'src'), {recursive: true});
+  fs.mkdirSync(join(project, 'data'), {recursive: true});
+  for (const rel of ['setup.mjs', 'src/main.mjs', 'src/run.mjs', 'src/view.mjs', 'src/update.mjs', 'src/Launcher.cs']) {
+    fs.copyFileSync(new URL('../' + rel, import.meta.url), join(project, ...rel.split('/')));
+  }
+  const userSettings = JSON.stringify({enabled: true, opacity: 20});
+  fs.writeFileSync(join(project, 'data', 'settings.json'), userSettings);
+  fs.writeFileSync(join(project, 'photo.png'), 'user-photo');
+
+  const releaseZip = join(root, 'release-v1.1.0.zip');
+  const prefix = 'Hakune027-CodexWallpaper-abc1234/';
+  const nextUpdateSrc = fs.readFileSync(join(project, 'src', 'update.mjs'), 'utf8').replace("VERSION = '1.0.0'", "VERSION = '1.1.0'");
+  const nextViewSrc = fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8') + '\n// release 1.1.0\n';
+  makeZip(
+    [
+      {name: prefix + 'setup.mjs', content: fs.readFileSync(join(project, 'setup.mjs'))},
+      {name: prefix + 'src/main.mjs', content: fs.readFileSync(join(project, 'src', 'main.mjs'))},
+      {name: prefix + 'src/run.mjs', content: fs.readFileSync(join(project, 'src', 'run.mjs'))},
+      {name: prefix + 'src/view.mjs', content: nextViewSrc},
+      {name: prefix + 'src/update.mjs', content: nextUpdateSrc},
+      {name: prefix + 'src/Launcher.cs', content: fs.readFileSync(join(project, 'src', 'Launcher.cs'))},
+      {name: prefix + 'data/settings.json', content: '{"hacked":true}'}
+    ],
+    releaseZip
+  );
+  const zipBytes = fs.readFileSync(releaseZip);
+
+  let calls = 0;
+  const fetchImpl = async url => {
+    calls++;
+    if (url.endsWith('/releases/latest')) {
+      return response(200, {
+        tag_name: 'v1.1.0',
+        draft: false,
+        prerelease: false,
+        html_url: 'https://github.com/Hakune027/CodexWallpaper/releases/tag/v1.1.0',
+        zipball_url: 'https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/v1.1.0'
+      });
+    }
+    if (url.includes('/zipball/v1.1.0')) {
+      return response(302, '', {location: 'https://codeload.github.com/Hakune027/CodexWallpaper/legacy.zip/refs/tags/v1.1.0'});
+    }
+    if (url.includes('codeload.github.com')) {
+      return response(200, zipBytes);
+    }
+    throw Error('Unexpected URL: ' + url);
+  };
+
+  const phases = [];
+  const res = await runUpdate({
+    root: project,
+    force: false,
+    rebuild: 'auto',
+    fetchImpl,
+    allowProxyFallback: false,
+    onProgress: p => phases.push(p.phase)
+  });
+  assert.equal(res.status, 'updated');
+  assert.equal(res.latestVersion, '1.1.0');
+  assert.equal(res.viewChanged, true);
+  assert.equal(res.launcherChanged, false);
+  assert.equal(res.rebuilt, false);
+  assert.deepEqual(phases, ['checking', 'downloading', 'applying']);
+  assert.equal(readInstalledVersion(project), '1.1.0');
+  assert(fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8').includes('// release 1.1.0'));
+  assert.equal(fs.readFileSync(join(project, 'data', 'settings.json'), 'utf8'), userSettings);
+  assert.equal(fs.readFileSync(join(project, 'photo.png'), 'utf8'), 'user-photo');
+  assert.equal(loadUpdateState(project).installedVersion, '1.1.0');
+
+  // Second non-forced check is throttled without hitting network
+  const beforeCalls = calls;
+  const throttled = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
+  assert.equal(calls, beforeCalls);
+  assert.equal(throttled.status, 'updated');
+
+  // Forced check sees disk version is already 1.1.0 and does not re-download zip
+  const upToDate = await runUpdate({root: project, force: true, fetchImpl, allowProxyFallback: false});
+  assert.equal(upToDate.status, 'updated'); // needsRestart since running module is 1.0.0 while disk is 1.1.0
+  assert.equal(calls, beforeCalls + 1); // only API check, no zipball download
+
+  // Disabling autoUpdate prevents background checks
+  saveUpdateState(project, {autoUpdate: false, checkedAt: 0});
+  const disabled = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
+  assert.equal(disabled.status, 'disabled');
+  assert.equal(calls, beforeCalls + 1);
+
+  console.log('PASS: release semver, host allowlist, Zip Slip guard, full update apply, data preservation and throttling');
+} finally {
+  fs.rmSync(root, {recursive: true, force: true});
+}

@@ -69,6 +69,11 @@ static class Launcher {
     [STAThread] static int Main(string[] args){
         try{
             string dir=AppDomain.CurrentDomain.BaseDirectory;
+            try{
+                foreach(string stale in Directory.GetFiles(dir,".cw-build-previous*.tmp")){
+                    try{File.Delete(stale);}catch{}
+                }
+            }catch{}
             string node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
             if(!File.Exists(node)){
                 foreach(string item in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){

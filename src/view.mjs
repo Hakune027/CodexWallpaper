@@ -1,5 +1,5 @@
 // This function is self-contained. It runs in an isolated world in the Codex main frame.
-export function mount(initial) {
+export function mount(initial, initialUpdate = null) {
   const D = document, W = globalThis;
   W.__codexWallpaper?.remove();
   const ac = new AbortController();
@@ -170,6 +170,8 @@ export function mount(initial) {
   }
 
   let saved={composer:'frost',...initial},draft={...saved},pending=null,working=false,gen=0;
+  let updateState={version:'',phase:'idle',latestVersion:'',needsRestart:false,autoUpdate:true,message:'',...(initialUpdate||{})};
+  let checkRequested=false,pendingAutoUpdate=null;
   let last=Date.now(),src='',raf=0;
   const anchor=root('button'),popup=root('settings');
   D.body.append(popup);
@@ -223,6 +225,13 @@ export function mount(initial) {
   select[name=composer]{flex:none;margin-left:auto;font-weight:400}
   .glass-options label{margin-top:12px}
   .defaults{display:block;margin:10px 0 0 auto;color:var(--accent);font-size:12px;background:none;padding:0}
+  .update{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+  .update-head{font-weight:500}.update-ver{font-size:12px;font-weight:400;color:var(--dim)}
+  .update-toggle{position:relative;border-radius:15px;width:35px;height:20px;padding:0;background:var(--dim);flex:none}
+  .update-toggle:after{content:"";position:absolute;left:3px;top:3px;border-radius:50%;background:#fff;width:14px;height:14px}
+  .update-toggle[aria-checked=true]{background:var(--accent)}.update-toggle[aria-checked=true]:after{left:18px;background:var(--on)}
+  .update-meta{margin-top:8px;gap:10px}.update-status{font-size:12px;color:var(--dim);flex:1;overflow-wrap:anywhere}
+  .update-check{background:none;padding:2px 0;color:var(--accent);font-size:12px;flex:none}
   footer{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:9px;align-items:center}
   .status{flex:1;color:var(--dim);font-size:12px;overflow-wrap:anywhere}.primary{background:var(--accent);color:var(--on);padding:7px 19px;font-weight:600}
   `;
@@ -281,6 +290,41 @@ export function mount(initial) {
     glassStyle.setProperty('--cdw-alpha',String((100-transparency)/100));
     glassStyle.setProperty('--cdw-blur',blur+'px');
   }
+  const updateSection=el('div',panel,'update');
+  const updateRow=el('div',updateSection,'row');
+  const updateTitle=el('div',updateRow,'row update-head');
+  el('span',updateTitle,'','自动更新');
+  const updateVer=el('span',updateTitle,'update-ver');
+  const updateToggle=el('button',updateRow,'update-toggle');
+  updateToggle.type='button';
+  updateToggle.setAttribute('role','switch');
+  updateToggle.setAttribute('aria-label','自动更新');
+  const updateMeta=el('div',updateSection,'row update-meta');
+  const updateStatus=el('span',updateMeta,'update-status');
+  const updateCheck=el('button',updateMeta,'update-check','检查更新');
+  updateCheck.type='button';
+  const busyPhases=new Set(['checking','downloading','applying','rebuilding']);
+  function paintUpdate(){
+    updateVer.textContent=updateState.version?'v'+updateState.version:'';
+    updateToggle.setAttribute('aria-checked',String(!!updateState.autoUpdate));
+    const checking=checkRequested||busyPhases.has(updateState.phase);
+    updateCheck.disabled=checking;
+    updateCheck.textContent=checking?'检查中…':'检查更新';
+    updateStatus.textContent=updateState.message||(updateState.autoUpdate?'跟随 GitHub Release 自动更新':'自动更新已关闭');
+  }
+  updateToggle.onclick=()=>{
+    updateState.autoUpdate=!updateState.autoUpdate;
+    pendingAutoUpdate=updateState.autoUpdate;
+    updateState.message=updateState.autoUpdate?'已开启自动更新':'已关闭自动更新';
+    paintUpdate();
+  };
+  updateCheck.onclick=()=>{
+    if(checkRequested||busyPhases.has(updateState.phase))return;
+    checkRequested=true;
+    updateState.phase='checking';
+    updateState.message='正在检查更新…';
+    paintUpdate();
+  };
   const foot=el('footer',panel),status=el('div',foot,'status');
   status.setAttribute('role','status');
   const cancel=el('button',foot,'','取消'),save=el('button',foot,'primary','保存');
@@ -343,6 +387,7 @@ export function mount(initial) {
     image.style.filter=draft.blur?'blur('+draft.blur+'px)':'none';
     image.style.transform=draft.blur?'scale('+(1+draft.blur*.003)+')':'none';
     if(!pending&&!working)status.textContent=hint();
+    paintUpdate();
     layout();
   }
   function busy(){
@@ -350,6 +395,8 @@ export function mount(initial) {
     for(const n of panel.querySelectorAll('select,input[type=range],.toggle'))n.disabled=!!pending||!draft.image;
     defaultsButton.disabled=!!pending||!draft.image;
     save.disabled=!!pending||working;
+    updateToggle.disabled=false;
+    updateCheck.disabled=checkRequested||busyPhases.has(updateState.phase);
   }
   function show(){
     if(panel.open)return;
@@ -445,7 +492,11 @@ export function mount(initial) {
       last=Date.now();
       if(!pending && (!style.isConnected || !anchor.isConnected || !popup.isConnected))return null;
       layout();
-      return {pending,editing:panel.open};
+      const checkUpdate=checkRequested;
+      const autoUpdate=pendingAutoUpdate;
+      checkRequested=false;
+      pendingAutoUpdate=null;
+      return {pending,editing:panel.open,checkUpdate,autoUpdate};
     },
     ack(ok){
       if(!pending)return;
@@ -454,6 +505,11 @@ export function mount(initial) {
       if(ok)hide();else status.textContent='未能保存，请重试';
     },
     restore(state){saved=state;if(!panel.open){draft={...state};paint()}},
+    setUpdate(next){
+      if(!next||typeof next!=='object')return;
+      updateState={...updateState,...next};
+      paintUpdate();
+    },
     remove
   };
   paint();

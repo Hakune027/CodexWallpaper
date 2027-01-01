@@ -35,6 +35,15 @@ async function check(){
  check(!item('dialog').open&&!layer()&&!q('[data-cdw-clear]'),'unmodified without picture');
  open();
  check(item('dialog').open && !item('.preview img').hasAttribute('src'),'empty preview');
+ check(!item('.update-toggle').disabled && !item('.update-check').disabled,'update controls enabled without picture');
+ item('.update-toggle').click();
+ item('.update-check').click();
+ const updateTick=api.tick();
+ check(updateTick.autoUpdate===false && updateTick.checkUpdate===true,'update actions emitted');
+ const updateTick2=api.tick();
+ check(updateTick2.autoUpdate===null && updateTick2.checkUpdate===false,'update actions cleared');
+ api.setUpdate({version:'1.1.0',phase:'updated',autoUpdate:true,needsRestart:true,message:'已更新至 v1.1.0，下次启动生效'});
+ check(item('.update-ver').textContent==='v1.1.0' && item('.update-status').textContent.includes('1.1.0') && item('.update-toggle').getAttribute('aria-checked')==='true','update status rendered');
  const file=item('input[type=file]');
  const canvas=document.createElement('canvas');
  canvas.width=64;canvas.height=32;

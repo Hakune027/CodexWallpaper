@@ -1,17 +1,27 @@
 import {readFile, writeFile, mkdir, rename, stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {
+  VERSION,
+  describeUpdateResult,
+  loadUpdateState,
+  readInstalledVersion,
+  runUpdate,
+  saveUpdateState
+} from './update.mjs';
 
 // A sign-in change can replace the renderer while the helper stays alive.
 // Recheck the on-disk view at each mount instead of pinning it at startup.
 async function currentView(){
   const url=new URL('./view.mjs',import.meta.url);
   const {mtimeNs,size}=await stat(url,{bigint:true});
-  url.searchParams.set('version',mtimeNs+'-'+size);
+  const stamp=mtimeNs+'-'+size;
+  url.searchParams.set('version',stamp);
   const {mount}=await import(url.href);
-  return mount.toString();
+  return {code:mount.toString(),stamp};
 }
 
+const projectRoot=fileURLToPath(new URL('../',import.meta.url));
 const data=fileURLToPath(new URL('../data/',import.meta.url));
 const settings = join(data, 'settings.json');
 const maxLength = 12 * 1024 * 1024;
@@ -121,10 +131,63 @@ export async function connect(t) {
   } catch(e){close();throw e}
 }
 
-export async function service(port,alive,ready,quit){
+export async function service(port,alive,ready,quit,options={}){
   let state=await load(), revision=0, stopped=false, timer;
+  let updateRev=0, viewStamp='', updating=null, autoTriggered=false;
+  const savedUpdate=loadUpdateState(projectRoot);
+  let updateInfo={
+    version:readInstalledVersion(projectRoot,VERSION),
+    phase:'idle',
+    latestVersion:readInstalledVersion(projectRoot,VERSION),
+    needsRestart:false,
+    autoUpdate:savedUpdate.autoUpdate,
+    message:''
+  };
   const clients=new Map();
   const drop=k=>{clients.get(k)?.close();clients.delete(k)};
+  function setUpdateInfo(patch){
+    updateInfo={...updateInfo,...patch};
+    updateRev++;
+  }
+  function triggerUpdate(force=false){
+    if(updating)return updating;
+    updating=(async()=>{
+      try{
+        const res=await runUpdate({
+          root:projectRoot,
+          force,
+          rebuild:'auto',
+          onProgress:({phase,latestVersion})=>{
+            const message=phase==='checking'?'正在检查更新…'
+              :phase==='downloading'?`正在下载 v${latestVersion}…`
+              :phase==='applying'?`正在安装 v${latestVersion}…`
+              :phase==='rebuilding'?'正在重新编译启动器…':'';
+            setUpdateInfo({phase,latestVersion:latestVersion||updateInfo.latestVersion,message});
+          }
+        });
+        const nextVersion=res.status==='updated'?res.latestVersion:readInstalledVersion(projectRoot,VERSION);
+        const showMessage=force || res.status==='updated';
+        setUpdateInfo({
+          version:nextVersion,
+          phase:res.status==='skipped'?'idle':res.status,
+          latestVersion:res.latestVersion||nextVersion,
+          needsRestart:Boolean(res.needsRestart),
+          message:showMessage?describeUpdateResult(res):''
+        });
+        if(res.status==='updated' && res.viewChanged){
+          try{viewStamp=(await currentView()).stamp}catch{}
+        }
+      }catch(e){
+        setUpdateInfo({
+          phase:force?'error':'idle',
+          message:force?(e?.message||'检查更新失败'):''
+        });
+      }finally{
+        updating=null;
+      }
+    })();
+    return updating;
+  }
   async function sync(t) {
     const k=t.webSocketDebuggerUrl;
     try {
@@ -134,11 +197,22 @@ export async function service(port,alive,ready,quit){
         if(stopped){c.close();return}
         clients.set(k,c);
         const view=await currentView();
-        if(!await c.run('('+view+')('+JSON.stringify(state)+')')) throw Error();
+        viewStamp=view.stamp;
+        if(!await c.run('('+view.code+')('+JSON.stringify(state)+','+JSON.stringify(updateInfo)+')')) throw Error();
         c.rev=revision;
+        c.updateRev=updateRev;
+        c.viewStamp=view.stamp;
       }
       const m=await c.run(key+'?.tick()');
       if(!m) throw Error();
+      if(typeof m.autoUpdate==='boolean'){
+        saveUpdateState(projectRoot,{autoUpdate:m.autoUpdate});
+        setUpdateInfo({
+          autoUpdate:m.autoUpdate,
+          message:m.autoUpdate?'已开启自动更新':'已关闭自动更新'
+        });
+      }
+      if(m.checkUpdate) void triggerUpdate(true);
       if(m.pending) {
         let next;
         try {
@@ -150,9 +224,22 @@ export async function service(port,alive,ready,quit){
         }
         state=next; c.rev=++revision;
         await c.run(key+'.ack(true)');
-      } else if(c.rev!==revision && !m.editing) {
-        await c.run(key+'.restore('+JSON.stringify(state)+')');
+      } else if(viewStamp && c.viewStamp!==viewStamp && !m.editing) {
+        const view=await currentView();
+        viewStamp=view.stamp;
+        if(!await c.run('('+view.code+')('+JSON.stringify(state)+','+JSON.stringify(updateInfo)+')')) throw Error();
         c.rev=revision;
+        c.updateRev=updateRev;
+        c.viewStamp=view.stamp;
+      } else {
+        if(c.rev!==revision && !m.editing) {
+          await c.run(key+'.restore('+JSON.stringify(state)+')');
+          c.rev=revision;
+        }
+        if(c.updateRev!==updateRev){
+          await c.run(key+'?.setUpdate?.('+JSON.stringify(updateInfo)+')');
+          c.updateRev=updateRev;
+        }
       }
     } catch {drop(k)}
   }
@@ -162,7 +249,13 @@ export async function service(port,alive,ready,quit){
       const targets=await discover(port);
       for(const k of clients.keys()) if(!targets.some(t=>t.webSocketDebuggerUrl===k))drop(k);
       for(const t of targets)if(!stopped)await sync(t);
-      if(clients.size)ready();
+      if(clients.size){
+        ready();
+        if(!autoTriggered && options.autoUpdate!==false){
+          autoTriggered=true;
+          void triggerUpdate(false);
+        }
+      }
     } catch { /* Codex may still be starting. Retry on the next poll. */ }
     if(!stopped) timer=setTimeout(poll, clients.size?1200:3000);
   }

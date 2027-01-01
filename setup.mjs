@@ -2,10 +2,21 @@ import {execFileSync} from 'node:child_process';
 import {existsSync,lstatSync,readdirSync,rmdirSync,unlinkSync,mkdtempSync,renameSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {describeUpdateResult,runUpdate} from './src/update.mjs';
 
 const project=dirname(fileURLToPath(import.meta.url));
 const exe=join(project,'ChatGPT.exe');
 const data=join(project,'data');
+function cleanupPreviousBuilds(){
+  for(const name of readdirSync(project)){
+    if(!/^\.cw-build-previous(?:-\d+)?\.tmp$/.test(name))continue;
+    try{
+      const p=join(project,name);
+      checkPath(p);
+      unlinkSync(p);
+    }catch{}
+  }
+}
 function checkPath(path,dir=false){
   const item=lstatSync(path,{throwIfNoEntry:false});
   if(item && (item.isSymbolicLink() || !(dir?item.isDirectory():item.isFile())))
@@ -44,22 +55,60 @@ function install(){
   const stage=mkdtempSync(join(project,'.cw-build-'));
   const output=join(stage,'ChatGPT.exe');
   try{
+    cleanupPreviousBuilds();
     execFileSync(compiler,['/nologo','/codepage:65001','/target:winexe','/platform:x64','/optimize+',
       '/win32icon:'+icon,'/out:'+output,'/reference:System.Windows.Forms.dll',join(project,'src','Launcher.cs')],{stdio:'inherit'});
     checkLauncher();
-    renameSync(output,exe);
+    try{
+      renameSync(output,exe);
+    }catch(err){
+      if(!existsSync(exe) || (err?.code!=='EPERM' && err?.code!=='EBUSY'))throw err;
+      const prev=join(project,existsSync(join(project,'.cw-build-previous.tmp'))?`.cw-build-previous-${Date.now()}.tmp`:'.cw-build-previous.tmp');
+      renameSync(exe,prev);
+      try{
+        renameSync(output,exe);
+      }catch(swapErr){
+        try{renameSync(prev,exe);}catch{}
+        throw swapErr;
+      }
+      try{unlinkSync(prev);}catch{}
+    }
   }finally{
     if(existsSync(output))unlinkSync(output);
     rmdirSync(stage);
   }
   console.log('已生成便携版 '+exe);
 }
+async function update(){
+  const checkOnly=process.argv.includes('--check');
+  const res=await runUpdate({
+    root:project,
+    force:true,
+    checkOnly,
+    rebuild:'auto',
+    onProgress:({phase,latestVersion})=>{
+      if(phase==='checking')console.log('正在检查 GitHub Release…');
+      else if(phase==='downloading')console.log(`发现新版本 v${latestVersion}，正在下载…`);
+      else if(phase==='applying')console.log(`正在更新文件至 v${latestVersion}…`);
+      else if(phase==='rebuilding')console.log('启动器代码已变更，正在重新编译 ChatGPT.exe…');
+    }
+  });
+  const msg=describeUpdateResult(res);
+  if(res.status==='updated'){
+    console.log(msg+(res.rebuilt?'（启动器已重新编译）':''));
+  }else if(res.status==='available'){
+    console.log(`${msg} (当前 v${res.currentVersion})`);
+  }else{
+    console.log(`${msg} (当前 v${res.currentVersion})`);
+  }
+}
 function uninstall(){
   checkPath(data,true);
+  cleanupPreviousBuilds();
   if(existsSync(exe))unlinkSync(exe);
   if(existsSync(data)){
     for(const name of readdirSync(data)){
-      if(!/^settings\.json(?:\.\d+\.tmp)?$/.test(name))continue;
+      if(!/^(?:settings|update)\.json(?:\.\d+\.tmp)?$/.test(name))continue;
       const path=join(data,name);
       checkPath(path);
       unlinkSync(path);
@@ -72,6 +121,7 @@ try{
   if(process.platform!=='win32')throw Error('仅支持 Windows');
   checkLauncher();
   if(process.argv[2]==='install')install();
+  else if(process.argv[2]==='update')await update();
   else if(process.argv[2]==='uninstall')uninstall();
-  else throw Error('node setup.mjs install | uninstall');
+  else throw Error('node setup.mjs install | update [--check] | uninstall');
 }catch(e){console.error(e.message);process.exitCode=1}

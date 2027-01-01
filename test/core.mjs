@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 
 const root=fs.mkdtempSync(join(os.tmpdir(),'cw-storage-'));
 fs.mkdirSync(join(root,'src'));
-for(const file of ['main.mjs','view.mjs'])fs.copyFileSync(new URL('../src/'+file,import.meta.url),join(root,'src',file));
+for(const file of ['main.mjs','view.mjs','update.mjs'])fs.copyFileSync(new URL('../src/'+file,import.meta.url),join(root,'src',file));
 fs.copyFileSync(new URL('../setup.mjs',import.meta.url),join(root,'setup.mjs'));
 
 try{
@@ -58,10 +58,10 @@ try{
     service(51111,()=>++polls<=3,()=>{
       if(!seen){
         const file=join(root,'src','view.mjs');
-        fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('function mount(initial) {','function mount(initial) { /* updated view */'));
+        fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('function mount(initial, initialUpdate = null) {','function mount(initial, initialUpdate = null) { /* updated view */'));
         seen=true;
       }
-    },done).catch(fail);
+    },done,{autoUpdate:false}).catch(fail);
   });
   assert(ack&&seen);
   assert.equal(mounts.length,2);
@@ -69,10 +69,11 @@ try{
   assert(mounts[1].includes('updated view') && mounts[1].includes(cfg.image));
   assert.deepEqual(JSON.parse(fs.readFileSync(join(dir,'data','settings.json'))),cfg);
   fs.copyFileSync(new URL('../src/Launcher.cs',import.meta.url),join(root,'src','Launcher.cs'));
+  fs.writeFileSync(join(root,'data','update.json'),JSON.stringify({autoUpdate:true,checkedAt:1}));
   fs.writeFileSync(join(root,'photo.png'),'original');
 
   process.argv[2]='uninstall';
   await import(pathToFileURL(join(root,'setup.mjs')));
-  assert(!fs.existsSync(join(dir,"data","settings.json")));assert(fs.existsSync(join(root,'photo.png')));
+  assert(!fs.existsSync(join(dir,"data","settings.json")));assert(!fs.existsSync(join(dir,"data","update.json")));assert(fs.existsSync(join(root,'photo.png')));
   console.log('PASS: target isolation, validation, account-switch remount with updated view, persistence and sandboxed removal');
 }finally{fs.rmSync(root,{recursive:true,force:true})}
