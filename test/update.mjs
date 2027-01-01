@@ -160,9 +160,10 @@ try {
     .readFileSync(join(project, 'src', 'update.mjs'), 'utf8')
     .replace(/export\s+const\s+VERSION\s*=\s*['"][^'"]+['"]/, `export const VERSION = '${nextVersion}'`);
   const nextViewSrc = fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8') + `\n// release ${nextVersion}\n`;
+  const crlfSetup = fs.readFileSync(join(project, 'setup.mjs'), 'utf8').replace(/\r?\n/g, '\r\n');
   makeZip(
     [
-      {name: prefix + 'setup.mjs', content: fs.readFileSync(join(project, 'setup.mjs'))},
+      {name: prefix + 'setup.mjs', content: crlfSetup},
       {name: prefix + 'src/main.mjs', content: fs.readFileSync(join(project, 'src', 'main.mjs'))},
       {name: prefix + 'src/run.mjs', content: fs.readFileSync(join(project, 'src', 'run.mjs'))},
       {name: prefix + 'src/view.mjs', content: nextViewSrc},
@@ -209,6 +210,8 @@ try {
   assert.equal(res.viewChanged, true);
   assert.equal(res.launcherChanged, false);
   assert.equal(res.rebuilt, false);
+  assert(!res.updatedFiles.includes('setup.mjs'));
+  assert(!fs.readFileSync(join(project, 'setup.mjs'), 'utf8').includes('\r\n'));
   assert.deepEqual(phases, ['checking', 'downloading', 'applying']);
   assert.equal(readInstalledVersion(project), nextVersion);
   assert(fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8').includes(`// release ${nextVersion}`));

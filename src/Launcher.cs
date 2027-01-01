@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("CodexWallpaper · 非官方壁纸启动器")]
 [assembly: System.Reflection.AssemblyProduct("CodexWallpaper")]
 [assembly: System.Reflection.AssemblyDescription("Portable wallpaper launcher for the installed desktop app")]
-[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.3.0")]
 
 [ComImport,Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
 class ActivationManager {}

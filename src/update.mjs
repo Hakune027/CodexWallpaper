@@ -17,7 +17,7 @@ import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 export const REPO = 'Hakune027/CodexWallpaper';
 
 const ALLOWED_HOSTS = new Set([
@@ -484,16 +484,30 @@ export function applyReleaseDir(sourceRoot, targetRoot) {
     assertRegularPath(dest, false);
 
     const nextBuf = readFileSync(src);
+    let writeBuf = nextBuf;
     let changed = true;
     if (existsSync(dest)) {
       const curBuf = readFileSync(dest);
-      if (curBuf.equals(nextBuf)) changed = false;
+      if (curBuf.equals(nextBuf)) {
+        changed = false;
+      } else {
+        const curText = curBuf.toString('utf8');
+        const nextText = nextBuf.toString('utf8');
+        const curNorm = curText.replace(/\r\n/g, '\n');
+        const nextNorm = nextText.replace(/\r\n/g, '\n');
+        if (curNorm === nextNorm) {
+          changed = false;
+        } else {
+          const useCrlf = /\r\n/.test(curText);
+          writeBuf = Buffer.from(useCrlf ? nextNorm.replace(/\n/g, '\r\n') : nextNorm, 'utf8');
+        }
+      }
     }
     if (!changed) continue;
 
     const tmp = dest + '.' + process.pid + '.update.tmp';
     try {
-      writeFileSync(tmp, nextBuf);
+      writeFileSync(tmp, writeBuf);
       renameSync(tmp, dest);
     } finally {
       if (existsSync(tmp)) {
