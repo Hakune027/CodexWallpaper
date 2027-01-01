@@ -17,7 +17,7 @@ import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 export const REPO = 'Hakune027/CodexWallpaper';
 
 const ALLOWED_HOSTS = new Set([
