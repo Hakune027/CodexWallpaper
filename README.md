@@ -23,7 +23,7 @@ Windows 桌面版 Codex 的便携壁纸启动器。支持本地图片、实时�
 - 在「通透磨砂」下，透明度（0–100%）控制输入框底色的通透程度，磨砂程度（0–48 px）控制输入框内的模糊半径。数值越大，底色越透明或模糊越强。两项均可独立预览和保存。「恢复输入框默认值」会重新跟随深浅主题，保留壁纸设置。
 - 保存后自动应用到已连接窗口。取消或 Esc 可撤销未保存的预览。关闭面板中的背景开关并保存可恢复原界面。
 - 点击「移除图片」并保存会清除壁纸副本，恢复原生外观。插件在本机把图片转为最长边不超过 3840 像素的 WebP，原图不变。
-- 「自动更新」默认开启，跟随 GitHub Releases 正式版本（忽略草稿和预发布版本）。每次启动时后台静默检查（默认 6 小时内不重复请求），发现新版本后自动下载更新并保留 `data` 目录；如 `src/Launcher.cs` 有变更会自动重新编译 `ChatGPT.exe`。也可以在面板中关闭自动更新、点击「检查更新」，或手动双击 **update.cmd** / 运行 `node setup.mjs update`（加 `--check` 仅检查不下载）。
+- 「自动更新」默认开启，跟随 GitHub Releases 正式版本（忽略草稿和预发布版本）。每次启动时后台静默检查，发现新版本后自动下载更新并保留 `data` 目录；如 `src/Launcher.cs` 有变更会自动重新编译 `ChatGPT.exe`。也可以在面板中关闭自动更新、点击「检查更新」，或手动双击 **update.cmd** / 运行 `node setup.mjs update`（加 `--check` 仅检查不下载）。
 
 ## 运行范围和隐私
 
@@ -52,5 +52,10 @@ node test/ui.mjs
 
 ### 发布新版本（维护者）
 
-1. 在 `src/update.mjs` 中更新 `VERSION`（如 `'1.0.1'`）；若修改了启动器，可同步更新 `src/Launcher.cs` 中的程序集版本。
-2. 推送代码后，在 GitHub 仓库创建对应 Tag（如 `v1.0.1`）的正式 Release 即可，客户端会自动从该 Release 拉取更新。
+推荐直接使用 GitHub Actions 一键发版：
+
+1. 将改动推送到 `main` 分支；
+2. 打开 GitHub 仓库的 **Actions → Release → Run workflow**，选择 `patch` / `minor` / `major`（或选 `custom` 填写指定版本号，如首次发布可填 `1.0.0`）；
+3. 工作流会自动更新 `src/update.mjs` 与 `src/Launcher.cs` 中的版本号、在 Windows 环境跑完测试、提交并打 `vX.Y.Z` 标签、发布正式 Release，客户端随后会自动检测到新版本。
+
+也可以手动更新 `src/update.mjs` 中的 `VERSION` 并创建对应 Tag（如 `v1.0.1`）的正式 Release。

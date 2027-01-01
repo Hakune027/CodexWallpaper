@@ -19,7 +19,6 @@ const execFileAsync = promisify(execFile);
 
 export const VERSION = '1.0.0';
 export const REPO = 'Hakune027/CodexWallpaper';
-export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const ALLOWED_HOSTS = new Set([
   'api.github.com',
@@ -530,18 +529,6 @@ export async function runUpdate({
   }
   if (!force && !state.autoUpdate) {
     return {status: 'disabled', currentVersion: diskVersion, latestVersion: diskVersion, needsRestart: false};
-  }
-  if (!force && state.checkedAt && Date.now() - state.checkedAt < CHECK_INTERVAL_MS) {
-    const installedNewer =
-      state.installedVersion &&
-      parseVersion(state.installedVersion) &&
-      compareVersions(state.installedVersion, VERSION) > 0;
-    return {
-      status: installedNewer ? 'updated' : 'skipped',
-      currentVersion: diskVersion,
-      latestVersion: installedNewer ? state.installedVersion : diskVersion,
-      needsRestart: Boolean(installedNewer)
-    };
   }
 
   onProgress?.({phase: 'checking', currentVersion: diskVersion});

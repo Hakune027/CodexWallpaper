@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import {join} from 'node:path';
 import {
+  VERSION,
   checkLatestRelease,
   compareVersions,
   extractZipSafely,
@@ -135,10 +136,15 @@ try {
   fs.writeFileSync(join(project, 'data', 'settings.json'), userSettings);
   fs.writeFileSync(join(project, 'photo.png'), 'user-photo');
 
-  const releaseZip = join(root, 'release-v1.1.0.zip');
+  const curParts = parseVersion(VERSION);
+  const nextVersion = `${curParts[0]}.${curParts[1] + 1}.0`;
+  const nextTag = 'v' + nextVersion;
+  const releaseZip = join(root, `release-${nextTag}.zip`);
   const prefix = 'Hakune027-CodexWallpaper-abc1234/';
-  const nextUpdateSrc = fs.readFileSync(join(project, 'src', 'update.mjs'), 'utf8').replace("VERSION = '1.0.0'", "VERSION = '1.1.0'");
-  const nextViewSrc = fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8') + '\n// release 1.1.0\n';
+  const nextUpdateSrc = fs
+    .readFileSync(join(project, 'src', 'update.mjs'), 'utf8')
+    .replace(/export\s+const\s+VERSION\s*=\s*['"][^'"]+['"]/, `export const VERSION = '${nextVersion}'`);
+  const nextViewSrc = fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8') + `\n// release ${nextVersion}\n`;
   makeZip(
     [
       {name: prefix + 'setup.mjs', content: fs.readFileSync(join(project, 'setup.mjs'))},
@@ -158,15 +164,15 @@ try {
     calls++;
     if (url.endsWith('/releases/latest')) {
       return response(200, {
-        tag_name: 'v1.1.0',
+        tag_name: nextTag,
         draft: false,
         prerelease: false,
-        html_url: 'https://github.com/Hakune027/CodexWallpaper/releases/tag/v1.1.0',
-        zipball_url: 'https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/v1.1.0'
+        html_url: `https://github.com/Hakune027/CodexWallpaper/releases/tag/${nextTag}`,
+        zipball_url: `https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/${nextTag}`
       });
     }
-    if (url.includes('/zipball/v1.1.0')) {
-      return response(302, '', {location: 'https://codeload.github.com/Hakune027/CodexWallpaper/legacy.zip/refs/tags/v1.1.0'});
+    if (url.includes(`/zipball/${nextTag}`)) {
+      return response(302, '', {location: `https://codeload.github.com/Hakune027/CodexWallpaper/legacy.zip/refs/tags/${nextTag}`});
     }
     if (url.includes('codeload.github.com')) {
       return response(200, zipBytes);
@@ -184,26 +190,21 @@ try {
     onProgress: p => phases.push(p.phase)
   });
   assert.equal(res.status, 'updated');
-  assert.equal(res.latestVersion, '1.1.0');
+  assert.equal(res.latestVersion, nextVersion);
   assert.equal(res.viewChanged, true);
   assert.equal(res.launcherChanged, false);
   assert.equal(res.rebuilt, false);
   assert.deepEqual(phases, ['checking', 'downloading', 'applying']);
-  assert.equal(readInstalledVersion(project), '1.1.0');
-  assert(fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8').includes('// release 1.1.0'));
+  assert.equal(readInstalledVersion(project), nextVersion);
+  assert(fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8').includes(`// release ${nextVersion}`));
   assert.equal(fs.readFileSync(join(project, 'data', 'settings.json'), 'utf8'), userSettings);
   assert.equal(fs.readFileSync(join(project, 'photo.png'), 'utf8'), 'user-photo');
-  assert.equal(loadUpdateState(project).installedVersion, '1.1.0');
+  assert.equal(loadUpdateState(project).installedVersion, nextVersion);
 
-  // Second non-forced check is throttled without hitting network
+  // Second check immediately queries API again (no cooldown) and sees disk version is already nextVersion without re-downloading zip
   const beforeCalls = calls;
-  const throttled = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
-  assert.equal(calls, beforeCalls);
-  assert.equal(throttled.status, 'updated');
-
-  // Forced check sees disk version is already 1.1.0 and does not re-download zip
-  const upToDate = await runUpdate({root: project, force: true, fetchImpl, allowProxyFallback: false});
-  assert.equal(upToDate.status, 'updated'); // needsRestart since running module is 1.0.0 while disk is 1.1.0
+  const upToDate = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
+  assert.equal(upToDate.status, 'updated'); // needsRestart since running module is VERSION while disk is nextVersion
   assert.equal(calls, beforeCalls + 1); // only API check, no zipball download
 
   // Disabling autoUpdate prevents background checks
@@ -212,7 +213,7 @@ try {
   assert.equal(disabled.status, 'disabled');
   assert.equal(calls, beforeCalls + 1);
 
-  console.log('PASS: release semver, host allowlist, Zip Slip guard, full update apply, data preservation and throttling');
+  console.log('PASS: release semver, host allowlist, Zip Slip guard, full update apply and data preservation');
 } finally {
   fs.rmSync(root, {recursive: true, force: true});
 }
