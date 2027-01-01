@@ -30,8 +30,8 @@ function officialIcon(){
     "if(!$pkg){throw 'OpenAI.Codex is not installed'}",
     "$app=(Get-AppxPackageManifest $pkg).Package.Applications.Application | Where-Object Id -eq 'App'",
     "$file=Join-Path $pkg.InstallLocation $app.Executable",
-    "$ico=Join-Path (Split-Path -Parent $file) 'resources/icon-chatgpt.ico'",
-    "if(!(Test-Path -LiteralPath $ico -PathType Leaf)){throw 'The installed app icon is missing'}",
+    "$ico=Join-Path (Split-Path -Parent $file) 'resources/chatgpt-app-dark.ico'",
+    "if(!(Test-Path -LiteralPath $ico -PathType Leaf)){throw 'The installed white app icon is missing'}",
     "$ico"
   ].join(';'));
   return icon;

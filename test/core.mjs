@@ -17,7 +17,17 @@ try{
   for(const patch of [{type:'iframe'},{id:'wrong'},{url:'https://example.org/'},{url:'app://fs/file'},{url:'app://-/application-network'},{webSocketDebuggerUrl:'ws://localhost:9999/devtools/page/ABC'}])
     assert(!eligible({...target,...patch},51111));
   const cfg={enabled:true,opacity:33,fit:'cover',position:'top left',blur:5,image:'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA'};
+  assert.deepEqual(validate(cfg),{...cfg,composer:'frost',composerTransparency:null,composerBlur:null});
+  cfg.composer='native';
+  cfg.composerTransparency=63;
+  cfg.composerBlur=27;
   assert.deepEqual(validate(cfg),cfg);
+  for(const key of ['composerTransparency','composerBlur']){
+    const max=key==='composerTransparency'?100:48;
+    for(const bad of [-1,max+1,12.5,'18'])assert.throws(()=>validate({...cfg,[key]:bad}));
+    for(const value of [0,max,null])assert.equal(validate({...cfg,[key]:value})[key],value);
+  }
+  assert.throws(()=>validate({...cfg,composer:'invalid'}));
   for(const patch of [{image:'file:///test'},{opacity:-1},{fit:'invalid'},{blur:90}])assert.throws(()=>validate({...cfg,...patch}));
   globalThis.fetch=async()=>({ok:true,json:async()=>[target]});
   let ack=false,seen=false,ticks=0;

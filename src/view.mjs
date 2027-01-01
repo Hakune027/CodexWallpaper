@@ -36,10 +36,14 @@ export function mount(initial) {
   function isDarkTheme(node){
     if(D.querySelector('html.dark,body.dark,html[data-theme="dark"],body[data-theme="dark"],#root > .dark'))return true;
     if(D.querySelector('html.light,body.light,html[data-theme="light"],body[data-theme="light"],#root > .light'))return false;
+    const scheme=getComputedStyle(node||D.documentElement).colorScheme;
+    if(scheme==='dark'||scheme==='light')return scheme==='dark';
     for(const target of [layer,node,D.body,D.documentElement]){
       if(!target||!target.isConnected)continue;
       const bg=getComputedStyle(target).backgroundColor||'';
       if(!isOpaqueColor(bg))continue;
+      const lab=bg.match(/^okl(?:ab|ch)\(\s*([\d.]+)(%?)/i);
+      if(lab)return Number(lab[1])<(lab[2]?55:.55);
       const rgb=bg.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
       if(rgb){
         const lum=0.2126*Number(rgb[1])+0.7152*Number(rgb[2])+0.0722*Number(rgb[3]);
@@ -61,7 +65,9 @@ export function mount(initial) {
   image.style.cssText='display:block;width:100%;height:100%;max-width:none;pointer-events:none;';
   image.alt=''; image.draggable=false;
   const style=el('style',D.head,'cdw-wallpaper-css');
-  const composer=':is(.composer-surface-chrome,[data-composer-layout][data-composer-surface-variant])';
+  const composer=':is(.composer-surface-chrome,[data-composer-layout][data-composer-surface-variant],[data-testid="composer"])';
+  const glass='body:has(> .cdw-wallpaper-layer[data-input="frost"]) #root';
+  const backing=glass+' .relative:has(> [data-composer-layout][data-composer-surface-variant])::before';
   style.textContent=`
     body:has(> .cdw-wallpaper-layer){isolation:isolate}
     [data-cdw-clear]{background-color:transparent!important}
@@ -82,33 +88,18 @@ export function mount(initial) {
         backdrop-filter:blur(12px);
       }
       & :is(.bg-user-message,.sidebar-item[aria-current="page"],
-        .sidebar-item[data-active="true"],.h-titlebar,[data-testid="composer"]){
+        .sidebar-item[data-active="true"],.h-titlebar){
         background-color:var(--cdw-glass)!important;
         backdrop-filter:blur(15px) saturate(125%)
       }
       & .sidebar-item:hover{background-color:color-mix(in srgb,currentColor 9%,transparent)!important}
       & .bg-user-message {box-shadow:inset 0 0 0 1px var(--cdw-edge)}
-      & ${composer}{
-        --cdw-tint:color-mix(in srgb,var(--cdw-base) var(--cdw-density,90%),transparent);
-        background-color:var(--cdw-base)!important;
-        background-image:linear-gradient(160deg,#ffffff16,#ffffff06),
-          linear-gradient(var(--cdw-tint),var(--cdw-tint)),var(--cdw-frost,none)!important;
-        background-attachment:scroll,scroll,fixed!important;
-        background-size:cover,cover,var(--cdw-fit,cover)!important;
-        background-position:center,center,var(--cdw-position,center)!important;
-        background-repeat:no-repeat!important;
-        backdrop-filter:none!important;
-        box-shadow:inset 0 0 0 1px var(--cdw-edge),inset 0 1px #ffffff12,0 5px 16px #0001!important;
-      }
-      /* Keep the scroll text soft behind the floating input without covering the wallpaper. */
+      /* Keep the area outside the rounded input free of rectangular blur bands. */
       & .thread-scroll-container > :has(> [data-thread-scroll-footer])::before,
       & .thread-scroll-container > :has(> [data-thread-scroll-footer])::after {
         background:transparent!important;
-        backdrop-filter:blur(12px);
+        backdrop-filter:none!important;
         pointer-events:none;
-      }
-      & .thread-scroll-container > :has(> [data-thread-scroll-footer])::before {
-        mask-image:linear-gradient(transparent,black);
       }
       & :is(.thread-composer-gutters,.thread-composer-column) .pointer-events-none.absolute.bottom-0{background-image:none!important}
       & [data-code-block] {
@@ -123,25 +114,32 @@ export function mount(initial) {
       }
       & [data-code-block] > [data-markdown-copy]::before,
       & [data-code-block] > [data-code-block-source] {background:transparent!important}
+    }
+    /* Only wallpaper behind the glass. The opaque underlay hides the transcript
+       even while it scrolls underneath the stationary composer. */
+    ${backing}{
+      content:"";position:absolute;inset:0;pointer-events:none;
+      border-radius:var(--composer-radius,22px);
+      background-color:var(--cdw-base);
+      background-repeat:no-repeat;
+      background-attachment:fixed;
+    }
+    ${glass} ${composer}{
+      position:relative;
+      background:rgb(15 17 24 / var(--cdw-alpha,.48))!important;
+      backdrop-filter:blur(var(--cdw-blur,16px)) saturate(128%)!important;
+      box-shadow:0 0 0 1px color-mix(in srgb,currentColor 6%,transparent),
+        0 5px 20px rgb(0 0 0 / .17)!important;
+    }
+    body:has(> .cdw-wallpaper-layer[data-input="frost"][data-tone="light"]) #root ${composer}{
+      background:rgb(255 255 255 / var(--cdw-alpha,.86))!important;
+      backdrop-filter:blur(var(--cdw-blur,22px)) saturate(160%)!important;
+      box-shadow:0 0 0 1px rgb(15 23 42 / .08),0 8px 28px rgb(15 23 42 / .08)!important;
     }`;
-  // Blur only the wallpaper, once per image. An opaque base keeps scrolling
-  // messages out of the input even when Chromium skips backdrop filtering.
+  // Keep the full-resolution source scoped to the backing, not the entire DOM.
   const sheet=style.sheet;
-  const frost=sheet.cssRules[sheet.insertRule(
-    'body:has(> .cdw-wallpaper-layer) #root '+composer+'{}'
-  )].style;
-  listen(image,'load',()=>{
-    if(!src||!image.naturalWidth)return;
-    const canvas=el('canvas');
-    const scale=320/Math.max(image.naturalWidth,image.naturalHeight);
-    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-    const ctx=canvas.getContext('2d');
-    if(!ctx)return;
-    ctx.filter='blur(7px)';
-    ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    frost.setProperty('--cdw-frost','url("'+canvas.toDataURL('image/webp',.82)+'")');
-  });
+  const photo=sheet.cssRules[sheet.insertRule(backing+'{}')].style;
+  const glassStyle=sheet.cssRules[sheet.insertRule(glass+' '+composer+'{}')].style;
   const marks=new Set();
   function resetSurfaces(){
     for(const n of marks)n.removeAttribute('data-cdw-clear');
@@ -171,7 +169,7 @@ export function mount(initial) {
     for(const n of next)if(!marks.has(n)){n.setAttribute('data-cdw-clear','');marks.add(n)}
   }
 
-  let saved=initial,draft={...initial},pending=null,working=false,gen=0;
+  let saved={composer:'frost',...initial},draft={...saved},pending=null,working=false,gen=0;
   let last=Date.now(),src='',raf=0;
   const anchor=root('button'),popup=root('settings');
   D.body.append(popup);
@@ -180,8 +178,15 @@ export function mount(initial) {
   const openButton=el('button',toolbar);
   openButton.title='背景图设置';
   openButton.setAttribute('aria-label','背景图设置');
-  svg(openButton,landscape,18);
-  el('style',toolbar).textContent=`button{display:grid;place-items:center;width:28px;height:28px;border:0;background:none;color:inherit;border-radius:7px;cursor:pointer;opacity:.86}button:hover,button[aria-expanded=true]{background:color-mix(in srgb,currentColor 10%,transparent);opacity:1}`;
+  svg(openButton,landscape,15);
+  el('style',toolbar).textContent=`
+    button{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;
+      background:none;color:inherit;border-radius:8px;cursor:pointer}
+    svg{opacity:.5}
+    button:is(:hover,:focus-visible,[aria-expanded=true]){background:color-mix(in srgb,currentColor 7%,transparent)}
+    button:is(:hover,:focus-visible,[aria-expanded=true]) svg{opacity:.88}
+    @media (prefers-reduced-motion:no-preference){svg{transition:opacity .12s ease}}
+  `;
   const panel=el('dialog',ui);
   panel.setAttribute('aria-label','背景图设置');
   el('style',ui).textContent=`
@@ -213,6 +218,11 @@ export function mount(initial) {
   label{margin:16px 0 0}label>span{width:52px}input[type=range]{min-width:0;flex:1;margin:0;accent-color:var(--accent);cursor:pointer}
   output{font-variant-numeric:tabular-nums;width:46px;text-align:right;color:var(--dim)}
   .fields{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:2px}.fields label{gap:7px}select{flex:1;min-width:0;padding:6px}
+  .composer{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+  .composer>label{margin:0;font-weight:500}
+  select[name=composer]{flex:none;margin-left:auto;font-weight:400}
+  .glass-options label{margin-top:12px}
+  .defaults{display:block;margin:10px 0 0 auto;color:var(--accent);font-size:12px;background:none;padding:0}
   footer{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:9px;align-items:center}
   .status{flex:1;color:var(--dim);font-size:12px;overflow-wrap:anywhere}.primary{background:var(--accent);color:var(--on);padding:7px 19px;font-weight:600}
   `;
@@ -229,18 +239,18 @@ export function mount(initial) {
   el('span',note,'note','本地图片 · 支持拖放');
   const reset=el('button',note,'link','移除图片');
   const controls={};
-  function range(name,title,max,unit){
-    const row=el('label',panel);
+  function range(name,title,max,unit,parent=panel){
+    const row=el('label',parent);
     el('span',row,'',title);
     const n=el('input',row),value=el('output',row);
     n.type='range';n.min='0';n.max=max;n.name=name;
-    controls[name]=()=>{n.value=draft[name];value.value=draft[name]+unit};
+    controls[name]=()=>{n.value=draft[name]??glassDefaults[tone][name];value.value=n.value+unit};
     n.oninput=()=>{draft[name]=Number(n.value);paint()};
   }
   range('opacity','不透明度',100,'%');range('blur','模糊',32,' px');
   const fields=el('div',panel,'fields');
-  function select(name,title,options){
-    const row=el('label',fields,'',title),n=el('select',row);n.name=name;
+  function select(name,title,options,parent=fields){
+    const row=el('label',parent,'',title),n=el('select',row);n.name=name;
     for(const [v,t] of Object.entries(options)) el('option',n,'',t).value=v;
     controls[name]=()=>{n.value=draft[name]};
     n.onchange=()=>{draft[name]=n.value;paint()};
@@ -250,6 +260,27 @@ export function mount(initial) {
     center:'居中',top:'顶部',bottom:'底部',left:'靠左',right:'靠右',
     'top left':'左上','top right':'右上','bottom left':'左下','bottom right':'右下'
   });
+  const glassDefaults={
+    dark:{composerTransparency:52,composerBlur:16},
+    light:{composerTransparency:14,composerBlur:22}
+  };
+  let tone=isDarkTheme(D.getElementById('root'))?'dark':'light';
+  const section=el('div',panel,'composer');
+  select('composer','输入框',{frost:'通透磨砂',native:'原生'},section);
+  const options=el('div',section,'glass-options');
+  range('composerTransparency','透明度',100,'%',options);
+  range('composerBlur','磨砂程度',48,' px',options);
+  const defaultsButton=el('button',options,'defaults','恢复输入框默认值');
+  defaultsButton.onclick=()=>{draft.composerTransparency=null;draft.composerBlur=null;paint()};
+  function paintGlass(){
+    options.hidden=draft.composer!=='frost';
+    layer.dataset.input=draft.composer;
+    layer.dataset.tone=tone;
+    const transparency=draft.composerTransparency??glassDefaults[tone].composerTransparency;
+    const blur=draft.composerBlur??glassDefaults[tone].composerBlur;
+    glassStyle.setProperty('--cdw-alpha',String((100-transparency)/100));
+    glassStyle.setProperty('--cdw-blur',blur+'px');
+  }
   const foot=el('footer',panel),status=el('div',foot,'status');
   status.setAttribute('role','status');
   const cancel=el('button',foot,'','取消'),save=el('button',foot,'primary','保存');
@@ -260,6 +291,11 @@ export function mount(initial) {
     const host=D.getElementById('root');
     if(host && draft.image && draft.enabled && draft.opacity>0){
       if(!layer.isConnected)D.body.prepend(layer);
+      const nextTone=isDarkTheme(host)?'dark':'light';
+      if(tone!==nextTone){
+        tone=nextTone;paintGlass();
+        controls.composerTransparency();controls.composerBlur();
+      }
       if(performance.now()-measured>300||!marks.size){
         surfaces(host);measured=performance.now();
       }
@@ -267,7 +303,7 @@ export function mount(initial) {
     // The Windows menu spans the sidebar boundary, especially at high DPI.
     const menu=host?.querySelector('[role="menubar"]')?.getBoundingClientRect();
     const hasMenu=menu?.width>0 && menu.top>=0 && menu.top<40;
-    const left=hasMenu?Math.ceil(menu.right)+4:Math.min(208,innerWidth*.33);
+    const left=hasMenu?Math.ceil(menu.right):Math.min(208,innerWidth*.33);
     const fits=left+28<=innerWidth-144;
     anchor.style.left=(fits?left:innerWidth-44)+'px';
     anchor.style.top=(fits?(hasMenu?Math.round(menu.top+menu.height/2-14):5):80)+'px';
@@ -290,7 +326,7 @@ export function mount(initial) {
     const next=draft.image;
     if(src!==next){
       src=next;
-      frost.removeProperty('--cdw-frost');
+      photo.backgroundImage=next?'linear-gradient(var(--cdw-veil),var(--cdw-veil)),url("'+next+'")':'none';
       if(next){thumb.src=next;image.src=next}
       else {thumb.removeAttribute('src');image.removeAttribute('src')}
     }
@@ -300,9 +336,10 @@ export function mount(initial) {
     image.style.opacity=draft.opacity/100;
     image.style.objectFit=thumb.style.objectFit=draft.fit;
     image.style.objectPosition=thumb.style.objectPosition=draft.position;
-    frost.setProperty('--cdw-fit',draft.fit==='fill'?'100% 100%':draft.fit);
-    frost.setProperty('--cdw-position',draft.position);
-    frost.setProperty('--cdw-density',(100-draft.opacity*.42)+'%');
+    paintGlass();
+    photo.setProperty('--cdw-veil','color-mix(in srgb,var(--cdw-base) '+(100-draft.opacity)+'%,transparent)');
+    photo.backgroundSize='100% 100%,'+(draft.fit==='fill'?'100% 100%':draft.fit);
+    photo.backgroundPosition='center,'+draft.position;
     image.style.filter=draft.blur?'blur('+draft.blur+'px)':'none';
     image.style.transform=draft.blur?'scale('+(1+draft.blur*.003)+')':'none';
     if(!pending&&!working)status.textContent=hint();
@@ -311,6 +348,7 @@ export function mount(initial) {
   function busy(){
     for(const n of panel.querySelectorAll('select,input,button'))n.disabled=!!pending;
     for(const n of panel.querySelectorAll('select,input[type=range],.toggle'))n.disabled=!!pending||!draft.image;
+    defaultsButton.disabled=!!pending||!draft.image;
     save.disabled=!!pending||working;
   }
   function show(){

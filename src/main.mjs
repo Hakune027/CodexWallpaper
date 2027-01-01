@@ -18,12 +18,17 @@ const maxLength = 12 * 1024 * 1024;
 const world = 'cdw-wallpaper-v1';
 const key = 'globalThis.__codexWallpaper';
 const positions = ['center','top','bottom','left','right','top left','top right','bottom left','bottom right'];
-const defaults = {enabled:false, image:'', opacity:16, blur:0, fit:'cover', position:'center'};
+const defaults = {enabled:false, image:'', opacity:16, blur:0, fit:'cover', position:'center',
+  composer:'frost', composerTransparency:null, composerBlur:null};
 
 export function validate(s) {
+  if(s)s={composer:defaults.composer,composerTransparency:null,composerBlur:null,...s};
   if (!s || typeof s.enabled !== 'boolean' ||
       !Number.isInteger(s.opacity) || s.opacity<0 || s.opacity>100 ||
       !Number.isInteger(s.blur) || s.blur<0 || s.blur>32 ||
+      !['frost','native'].includes(s.composer) ||
+      !(s.composerTransparency===null || Number.isInteger(s.composerTransparency) && s.composerTransparency>=0 && s.composerTransparency<=100) ||
+      !(s.composerBlur===null || Number.isInteger(s.composerBlur) && s.composerBlur>=0 && s.composerBlur<=48) ||
       !['cover','contain','fill'].includes(s.fit) ||
       !positions.includes(s.position) ||
       typeof s.image!=='string' || s.image.length>maxLength) throw Error('设置格式不正确');

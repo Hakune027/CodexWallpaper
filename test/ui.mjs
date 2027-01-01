@@ -23,6 +23,10 @@ async function check(){
  const backing=()=>css('[data-app-shell-surface-backing]','::before').backgroundColor;
  const menuGap=()=>q('.cdw-wallpaper-button').getBoundingClientRect().left-q('[role=menubar]').getBoundingClientRect().right;
  check(menuGap()>=0,'menu overlap');
+ const button=q('.cdw-wallpaper-button').shadowRoot.querySelector('button');
+ const glyph=button.querySelector('svg');
+ check(button.getBoundingClientRect().width===28 && glyph.getBoundingClientRect().width===15,'compact icon, full hit area');
+ check(getComputedStyle(glyph).opacity==='0.5','muted menu icon');
  q('[role=menubar]').style.width='315px';
  api.tick();
  check(menuGap()>=0,'resized menu overlap');
@@ -46,9 +50,27 @@ async function check(){
  check(css('[data-app-shell-fade]').backgroundImage==='none','header fade');
  check(css('.footer','::after').backgroundColor===clear && css('.footer','::before').backgroundImage==='none','footer backing');
  const composer=()=>css('[data-composer-layout]');
- for(let i=0;i<60&&!composer().backgroundImage.includes('data:image/');i++)await new Promise(r=>setTimeout(r,15));
- check(composer().backgroundImage.includes('data:image/webp') && composer().backgroundColor==='rgb(24, 24, 24)','opaque frosted wallpaper');
- check(composer().filter==='none' && composer().backgroundAttachment.endsWith('fixed'),'sharp controls and fixed wallpaper');
+ const darkColor=composer().backgroundColor;
+ const plate=()=>css('.input-wrap','::before');
+ check(darkColor.includes('0.48') && composer().backdropFilter==='blur(16px) saturate(1.28)','dark glass');
+ check(composer().filter==='none' && plate().pointerEvents==='none','sharp controls and unobstructed input');
+ check(plate().backgroundColor==='rgb(24, 24, 24)' && plate().backgroundImage.includes('data:image/webp') && plate().backgroundAttachment.includes('fixed'),'wallpaper between glass and transcript');
+ document.documentElement.className='light';
+ q('#root').style.setProperty('--color-surface','#fff');
+ api.tick();
+ check(composer().backgroundColor.includes('0.86') && composer().backdropFilter==='blur(22px) saturate(1.6)','light glass');
+ document.documentElement.className='dark';
+ q('#root').style.removeProperty('--color-surface');
+ api.tick();
+ const mode=item('[name=composer]');
+ const transparency=item('[name=composerTransparency]'),blur=item('[name=composerBlur]');
+ const adjust=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'))};
+ check(transparency.value==='52' && blur.value==='16','theme defaults');
+ check(mode.value==='frost' && mode.selectedOptions[0].textContent==='通透磨砂' && css('.footer','::before').backdropFilter==='none','glass without footer band');
+ mode.value='native';mode.dispatchEvent(new Event('change'));
+ check(plate().content==='none' && composer().backgroundColor===clear && backing()===clear && item('.glass-options').hidden,'native composer with wallpaper');
+ mode.value='frost';mode.dispatchEvent(new Event('change'));
+ check(composer().backgroundColor===darkColor,'restore glass');
  for(const key of ['[data-app-shell-titlebar]','[data-code-block]','[data-markdown-copy]','.bg-user-message']){
   const s=css(key);
   check(s.backgroundImage==='none' && s.backgroundColor.includes(' / 0.') && s.backdropFilter.includes('blur'),'glass '+key);
@@ -62,12 +84,26 @@ async function check(){
  for(const [k,v] of [['opacity',33],['blur',7],['position','top right'],['fit','contain']]){
   const input=item('[name='+k+']');input.value=v;input.dispatchEvent(new Event(typeof v==='number'?'input':'change'));
  }
- check(composer().backgroundSize.endsWith('contain') && composer().backgroundPosition.endsWith('100% 0%'),'composer alignment');
+ check(plate().backgroundSize.endsWith('contain') && plate().backgroundPosition.endsWith('100% 0%') && composer().backdropFilter.startsWith('blur(16px)'),'wallpaper blur independent of composer');
+ adjust(transparency,100);
+ check(composer().backgroundColor.endsWith(', 0)') && composer().backdropFilter.startsWith('blur(16px)'),'transparent glass');
+ adjust(blur,0);
+ check(composer().backdropFilter.startsWith('blur(0px)'),'no glass blur');
+ adjust(transparency,65);
+ adjust(blur,28);
+ check(composer().backgroundColor.includes('0.35') && composer().backdropFilter.startsWith('blur(28px)') && !item('.glass-options').hidden,'preview custom glass');
+ check(layer().firstChild.style.opacity==='0.33' && layer().firstChild.style.filter==='blur(7px)','unchanged wallpaper');
  item('.primary').click();
  const state=api.tick().pending;
- check(state?.image.startsWith('data:image/webp;')&&state.opacity===33&&state.blur===7&&state.position==='top right'&&state.fit==='contain','save');
+ check(state.composerTransparency===65 && state.composerBlur===28,'save glass');
+ check(state?.image.startsWith('data:image/webp;')&&state.opacity===33&&state.blur===7&&state.position==='top right'&&state.fit==='contain'&&state.composer==='frost','save');
  api.ack(true);
  check(!item('dialog').open,'ack');
+ open();
+ item('.defaults').click();
+ check(transparency.value==='52' && blur.value==='16' && item('[name=blur]').value==='7','glass reset only');
+ item('footer button').click();
+ check(composer().backgroundColor.includes('0.35') && composer().backdropFilter.startsWith('blur(28px)'),'cancel reset');
  open();
  item('.link').click();
  check(!layer(),'clear preview');
@@ -79,6 +115,7 @@ async function check(){
  check(layer().firstChild.style.opacity==='0.33','restore');
  open();
  const next=q('.cdw-wallpaper-settings').shadowRoot;
+ check(next.querySelector('[name=composerTransparency]').value==='65' && next.querySelector('[name=composerBlur]').value==='28','restore glass after remount');
  next.querySelector('.link').click();
  next.querySelector('.primary').click();
  const cleared=window.__codexWallpaper.tick().pending;
@@ -100,7 +137,7 @@ const page=`<!doctype html><html class="dark"><style>
   <div class="thread-scroll-container">
    <div class="bg-user-message"></div>
    <div data-code-block><div data-markdown-copy></div><div data-code-block-source></div></div>
-   <div class="footer"><div data-thread-scroll-footer><div data-composer-layout data-composer-surface-variant></div></div></div>
+   <div class="footer"><div data-thread-scroll-footer><div class="relative input-wrap"><div data-composer-layout data-composer-surface-variant></div></div></div></div>
   </div><div role="dialog"></div>
  </main></div><script>${mount.toString()};
  (${check.toString()})().catch(e=>e.message).then(x=>fetch('/result?'+encodeURIComponent(x)))</script>`;
