@@ -44,6 +44,34 @@ static class Launcher {
         }
         return false;
     }
+    static void StopOfficial(){
+        int self=Process.GetCurrentProcess().Id;
+        foreach(string name in new[]{"ChatGPT","Codex"}){
+            foreach(var p in Process.GetProcessesByName(name)){
+                using(p){
+                    try{
+                        if(p.Id==self || !Official(p))continue;
+                        if(p.MainModule.FileName.Replace('/','\\').IndexOf(@"\app\resources\",StringComparison.OrdinalIgnoreCase)>=0)continue;
+                        p.CloseMainWindow();
+                    }catch{}
+                }
+            }
+        }
+        for(int i=0;i<10 && Running();i++)Thread.Sleep(200);
+        if(!Running())return;
+        foreach(string name in new[]{"ChatGPT","Codex"}){
+            foreach(var p in Process.GetProcessesByName(name)){
+                using(p){
+                    try{
+                        if(p.Id==self || !Official(p))continue;
+                        if(p.MainModule.FileName.Replace('/','\\').IndexOf(@"\app\resources\",StringComparison.OrdinalIgnoreCase)>=0)continue;
+                        p.Kill();
+                    }catch{}
+                }
+            }
+        }
+        for(int i=0;i<30 && Running();i++)Thread.Sleep(200);
+    }
     static int NewPort(){
         var s=new TcpListener(IPAddress.Loopback,0);
         s.ExclusiveAddressUse=true;
@@ -86,7 +114,7 @@ static class Launcher {
             if(!File.Exists(Path.Combine(dir,"src","run.mjs")))throw new Exception("请将启动器与 src 文件夹放在同一个目录。");
             if(!File.Exists(node))throw new Exception("请安装 Node.js 22.13 或更高版本，并重新运行 install.cmd。");
             if(args.Length==1 && args[0]=="--check")return Running()?10:0;
-            bool first;
+            bool first,restart=false;
             using(var gate=new Mutex(true,@"Local\CodexWallpaper.Launcher",out first)){
                 var activation=(IActivate)new ActivationManager();
                 uint pid;
@@ -118,13 +146,23 @@ static class Launcher {
                     var info=new ProcessStartInfo(node,"\""+Path.Combine(dir,"src","run.mjs")+"\" "+port+" "+pid){
                         CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=dir};
                     info.EnvironmentVariables["NODE_USE_ENV_PROXY"]="0";
+                    info.EnvironmentVariables["CW_RESTART_CAPABLE"]="1";
                     using(var helper=Process.Start(info)){
                         helper.WaitForExit();
-                        if(helper.ExitCode!=0 && !app.HasExited)
+                        if(helper.ExitCode==42){
+                            restart=true;
+                        }else if(helper.ExitCode!=0 && !app.HasExited){
                             Notify("未能加载壁纸。请确认已打开主窗口。若已更新客户端，界面结构可能需要重新适配。");
+                        }
                     }
                 }
+                if(restart)StopOfficial();
+                gate.ReleaseMutex();
                 GC.KeepAlive(gate);
+            }
+            if(restart){
+                string exe=Path.Combine(dir,"ChatGPT.exe");
+                if(File.Exists(exe))Process.Start(new ProcessStartInfo(exe){WorkingDirectory=dir,UseShellExecute=false});
             }
             return 0;
         }catch(Exception e){Notify(e.Message);return 1;}

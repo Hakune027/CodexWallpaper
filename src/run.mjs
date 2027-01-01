@@ -6,4 +6,4 @@ function alive(){
   try{process.kill(pid,0);return true}catch{return false}
 }
 const timeout=setTimeout(()=>process.exit(3),65000);
-await service(port,alive,()=>clearTimeout(timeout),()=>process.exit(0));
+await service(port,alive,()=>clearTimeout(timeout),(code=0)=>process.exit(code));

@@ -33,6 +33,16 @@ async function check(){
  check(backing()==='rgb(34, 34, 34)','native backing');
  window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyB',ctrlKey:true,altKey:true}));
  check(!item('dialog').open&&!layer()&&!q('[data-cdw-clear]'),'unmodified without picture');
+ check(item('.restart-toast').hidden,'toast hidden by default');
+ api.setUpdate({version:'1.1.0',latestVersion:'1.1.0',phase:'updated',autoUpdate:true,needsRestart:true,promptRestart:true,canRestart:true,message:'已更新至 v1.1.0，下次启动生效'});
+ check(!item('.restart-toast').hidden && item('.toast-title').textContent.includes('1.1.0') && !item('.toast-restart').hidden,'restart toast shown');
+ item('.toast-later').click();
+ check(item('.restart-toast').hidden && api.tick().dismissRestart===true,'toast dismissed');
+ api.setUpdate({promptRestart:true});
+ check(!item('.restart-toast').hidden,'toast re-shown');
+ item('.toast-restart').click();
+ check(item('.toast-restart').textContent==='重启中…' && api.tick().restartApp===true,'restart emitted');
+ api.setUpdate({version:'1.0.0',latestVersion:'1.0.0',phase:'idle',needsRestart:false,promptRestart:false,canRestart:true,message:''});
  open();
  check(item('dialog').open && !item('.preview img').hasAttribute('src'),'empty preview');
  check(!item('.update-toggle').disabled && !item('.update-check').disabled,'update controls enabled without picture');
@@ -42,8 +52,8 @@ async function check(){
  check(updateTick.autoUpdate===false && updateTick.checkUpdate===true,'update actions emitted');
  const updateTick2=api.tick();
  check(updateTick2.autoUpdate===null && updateTick2.checkUpdate===false,'update actions cleared');
- api.setUpdate({version:'1.1.0',phase:'updated',autoUpdate:true,needsRestart:true,message:'已更新至 v1.1.0，下次启动生效'});
- check(item('.update-ver').textContent==='v1.1.0' && item('.update-status').textContent.includes('1.1.0') && item('.update-toggle').getAttribute('aria-checked')==='true','update status rendered');
+ api.setUpdate({version:'1.1.0',latestVersion:'1.1.0',phase:'updated',autoUpdate:true,needsRestart:true,promptRestart:true,canRestart:true,message:'已更新至 v1.1.0，下次启动生效'});
+ check(item('.update-ver').textContent==='v1.1.0' && item('.update-status').textContent.includes('1.1.0') && item('.update-toggle').getAttribute('aria-checked')==='true' && !item('.update-restart').hidden && item('.restart-toast').hidden,'update status and panel restart rendered');
  const file=item('input[type=file]');
  const canvas=document.createElement('canvas');
  canvas.width=64;canvas.height=32;

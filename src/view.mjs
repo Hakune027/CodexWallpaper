@@ -170,8 +170,8 @@ export function mount(initial, initialUpdate = null) {
   }
 
   let saved={composer:'frost',...initial},draft={...saved},pending=null,working=false,gen=0;
-  let updateState={version:'',phase:'idle',latestVersion:'',needsRestart:false,autoUpdate:true,message:'',...(initialUpdate||{})};
-  let checkRequested=false,pendingAutoUpdate=null;
+  let updateState={version:'',phase:'idle',latestVersion:'',needsRestart:false,promptRestart:false,canRestart:false,autoUpdate:true,message:'',...(initialUpdate||{})};
+  let checkRequested=false,pendingAutoUpdate=null,restartRequested=false,dismissRestartRequested=false;
   let last=Date.now(),src='',raf=0;
   const anchor=root('button'),popup=root('settings');
   D.body.append(popup);
@@ -193,12 +193,14 @@ export function mount(initial, initialUpdate = null) {
   panel.setAttribute('aria-label','背景图设置');
   el('style',ui).textContent=`
   *{box-sizing:border-box;font:inherit;color:inherit}
-  dialog{--ink:#20222a;--dim:#656874;--line:#e1e3e9;--tint:#f2f4f8;--accent:#345bb8;--on:#fff;
-    color:var(--ink);background:#fff;width:min(348px,calc(100vw - 24px));padding:18px 20px;
-    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;margin:0;position:fixed;inset:auto;
-    max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--line);border-radius:18px;
-    box-shadow:0 12px 55px #0003,0 1px 5px #0001;-webkit-app-region:no-drag;color-scheme:light}
-  dialog.dark{--ink:#ebedf5;--dim:#acb0be;--line:#383b44;--tint:#2b2e37;--accent:#afc6ff;--on:#102649;background:#202229;color-scheme:dark}
+  dialog,.restart-toast{--ink:#20222a;--dim:#656874;--line:#e1e3e9;--tint:#f2f4f8;--accent:#345bb8;--on:#fff;
+    color:var(--ink);background:#fff;
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;
+    border:1px solid var(--line);-webkit-app-region:no-drag;color-scheme:light}
+  dialog{width:min(348px,calc(100vw - 24px));padding:18px 20px;margin:0;position:fixed;inset:auto;
+    max-height:calc(100dvh - 24px);overflow:auto;border-radius:18px;
+    box-shadow:0 12px 55px #0003,0 1px 5px #0001}
+  dialog.dark,.restart-toast.dark{--ink:#ebedf5;--dim:#acb0be;--line:#383b44;--tint:#2b2e37;--accent:#afc6ff;--on:#102649;background:#202229;color-scheme:dark}
   dialog::backdrop{background:transparent}
   button,select{border:none;border-radius:8px;background:var(--tint);padding:7px 12px;cursor:pointer}
   button:hover,select:hover{filter:brightness(.95)}.dark button:hover,.dark select:hover{filter:brightness(1.16)}
@@ -231,7 +233,16 @@ export function mount(initial, initialUpdate = null) {
   .update-toggle:after{content:"";position:absolute;left:3px;top:3px;border-radius:50%;background:#fff;width:14px;height:14px}
   .update-toggle[aria-checked=true]{background:var(--accent)}.update-toggle[aria-checked=true]:after{left:18px;background:var(--on)}
   .update-meta{margin-top:8px;gap:10px}.update-status{font-size:12px;color:var(--dim);flex:1;overflow-wrap:anywhere}
-  .update-check{background:none;padding:2px 0;color:var(--accent);font-size:12px;flex:none}
+  .update-check,.update-restart{background:none;padding:2px 0;color:var(--accent);font-size:12px;flex:none}
+  .update-restart{font-weight:600}
+  .restart-toast{position:fixed;top:44px;right:16px;z-index:102;width:min(312px,calc(100vw - 32px));padding:14px 16px;
+    border-radius:14px;box-shadow:0 12px 40px #0003,0 1px 5px #0001}
+  .restart-toast[hidden]{display:none}
+  .toast-title{font-size:14px;font-weight:600;margin-bottom:4px}
+  .toast-desc{font-size:12px;color:var(--dim)}
+  .toast-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+  .toast-actions button{padding:6px 13px;font-size:12px}
+  .toast-restart{background:var(--accent);color:var(--on);font-weight:600}
   footer{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:9px;align-items:center}
   .status{flex:1;color:var(--dim);font-size:12px;overflow-wrap:anywhere}.primary{background:var(--accent);color:var(--on);padding:7px 19px;font-weight:600}
   `;
@@ -303,14 +314,56 @@ export function mount(initial, initialUpdate = null) {
   const updateStatus=el('span',updateMeta,'update-status');
   const updateCheck=el('button',updateMeta,'update-check','检查更新');
   updateCheck.type='button';
-  const busyPhases=new Set(['checking','downloading','applying','rebuilding']);
+  const updateRestart=el('button',updateMeta,'update-restart','立即重启');
+  updateRestart.type='button';
+  updateRestart.hidden=true;
+  const restartToast=el('div',ui,'restart-toast');
+  restartToast.setAttribute('role','alertdialog');
+  restartToast.setAttribute('aria-label','更新提示');
+  restartToast.hidden=true;
+  const toastTitle=el('div',restartToast,'toast-title');
+  const toastDesc=el('div',restartToast,'toast-desc');
+  const toastActions=el('div',restartToast,'toast-actions');
+  const toastLater=el('button',toastActions,'toast-later','稍后');
+  toastLater.type='button';
+  const toastRestart=el('button',toastActions,'toast-restart','立即重启');
+  toastRestart.type='button';
+  const busyPhases=new Set(['checking','downloading','applying','rebuilding','restarting']);
+  function triggerRestart(){
+    if(restartRequested||updateState.phase==='restarting')return;
+    restartRequested=true;
+    updateState.phase='restarting';
+    updateState.message='正在重启应用…';
+    paintUpdate();
+  }
   function paintUpdate(){
     updateVer.textContent=updateState.version?'v'+updateState.version:'';
     updateToggle.setAttribute('aria-checked',String(!!updateState.autoUpdate));
     const checking=checkRequested||busyPhases.has(updateState.phase);
+    const restarting=restartRequested||updateState.phase==='restarting';
+    const canRestartNow=Boolean(updateState.needsRestart&&updateState.canRestart);
+    updateCheck.hidden=canRestartNow;
     updateCheck.disabled=checking;
     updateCheck.textContent=checking?'检查中…':'检查更新';
+    updateRestart.hidden=!canRestartNow;
+    updateRestart.disabled=restarting;
+    updateRestart.textContent=restarting?'重启中…':'立即重启';
     updateStatus.textContent=updateState.message||(updateState.autoUpdate?'跟随 GitHub Release 自动更新':'自动更新已关闭');
+    const showToast=Boolean((updateState.promptRestart||restarting)&&updateState.needsRestart&&!panel.open);
+    restartToast.hidden=!showToast;
+    if(showToast){
+      restartToast.classList.toggle('dark',isDarkTheme(D.getElementById('root')));
+      const ver=updateState.latestVersion||updateState.version;
+      toastTitle.textContent=ver?'已更新至 v'+ver:'已更新至新版本';
+      toastDesc.textContent=updateState.canRestart
+        ?'新版本已安装完成，是否立即重启应用以生效？'
+        :'新版本已安装完成，请重启应用以生效。';
+      toastLater.textContent=updateState.canRestart?'稍后':'知道了';
+      toastRestart.hidden=!updateState.canRestart;
+      toastLater.disabled=restarting;
+      toastRestart.disabled=restarting;
+      toastRestart.textContent=restarting?'重启中…':'立即重启';
+    }
   }
   updateToggle.onclick=()=>{
     updateState.autoUpdate=!updateState.autoUpdate;
@@ -323,6 +376,13 @@ export function mount(initial, initialUpdate = null) {
     checkRequested=true;
     updateState.phase='checking';
     updateState.message='正在检查更新…';
+    paintUpdate();
+  };
+  updateRestart.onclick=triggerRestart;
+  toastRestart.onclick=triggerRestart;
+  toastLater.onclick=()=>{
+    updateState.promptRestart=false;
+    dismissRestartRequested=true;
     paintUpdate();
   };
   const foot=el('footer',panel),status=el('div',foot,'status');
@@ -352,6 +412,9 @@ export function mount(initial, initialUpdate = null) {
     anchor.style.left=(fits?left:innerWidth-44)+'px';
     anchor.style.top=(fits?(hasMenu?Math.round(menu.top+menu.height/2-14):5):80)+'px';
 
+    if(!restartToast.hidden){
+      restartToast.classList.toggle('dark',isDarkTheme(D.getElementById('root')));
+    }
     if(panel.open){
       panel.classList.toggle('dark',isDarkTheme(D.getElementById("root")));
       const rect=anchor.getBoundingClientRect();
@@ -397,6 +460,7 @@ export function mount(initial, initialUpdate = null) {
     save.disabled=!!pending||working;
     updateToggle.disabled=false;
     updateCheck.disabled=checkRequested||busyPhases.has(updateState.phase);
+    updateRestart.disabled=restartRequested||updateState.phase==='restarting';
   }
   function show(){
     if(panel.open)return;
@@ -494,9 +558,13 @@ export function mount(initial, initialUpdate = null) {
       layout();
       const checkUpdate=checkRequested;
       const autoUpdate=pendingAutoUpdate;
+      const restartApp=restartRequested;
+      const dismissRestart=dismissRestartRequested;
       checkRequested=false;
       pendingAutoUpdate=null;
-      return {pending,editing:panel.open,checkUpdate,autoUpdate};
+      restartRequested=false;
+      dismissRestartRequested=false;
+      return {pending,editing:panel.open,checkUpdate,autoUpdate,restartApp,dismissRestart};
     },
     ack(ok){
       if(!pending)return;

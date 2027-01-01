@@ -68,6 +68,24 @@ try{
   assert(!mounts[0].includes('updated view'));
   assert(mounts[1].includes('updated view') && mounts[1].includes(cfg.image));
   assert.deepEqual(JSON.parse(fs.readFileSync(join(dir,'data','settings.json'))),cfg);
+
+  // Verify restartApp triggers exit code 42
+  ticks=0;
+  const origSend=globalThis.WebSocket.prototype.send;
+  globalThis.WebSocket.prototype.send=function(data){
+    const {id,method,params}=JSON.parse(data);
+    const expr=params.expression||'';
+    let value=true;
+    if(expr.includes('?.tick()'))value={editing:false,restartApp:true};
+    let result={result:{value}};
+    if(method==='Page.getFrameTree')result={frameTree:{frame:{id:'test',url:target.url}}};
+    if(method==='Page.createIsolatedWorld')result={executionContextId:42};
+    queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
+  };
+  const exitCode=await new Promise((done,fail)=>service(51111,()=>true,()=>{},done,{autoUpdate:false,canRestart:true}).catch(fail));
+  globalThis.WebSocket.prototype.send=origSend;
+  assert.equal(exitCode,42);
+
   fs.copyFileSync(new URL('../src/Launcher.cs',import.meta.url),join(root,'src','Launcher.cs'));
   fs.writeFileSync(join(root,'data','update.json'),JSON.stringify({autoUpdate:true,checkedAt:1}));
   fs.writeFileSync(join(root,'photo.png'),'original');

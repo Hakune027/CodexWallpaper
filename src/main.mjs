@@ -133,13 +133,16 @@ export async function connect(t) {
 
 export async function service(port,alive,ready,quit,options={}){
   let state=await load(), revision=0, stopped=false, timer;
-  let updateRev=0, viewStamp='', updating=null, autoTriggered=false;
+  let updateRev=0, viewStamp='', updating=null, autoTriggered=false, promptedVersion='';
+  const canRestart=options.canRestart ?? process.env.CW_RESTART_CAPABLE==='1';
   const savedUpdate=loadUpdateState(projectRoot);
   let updateInfo={
     version:readInstalledVersion(projectRoot,VERSION),
     phase:'idle',
     latestVersion:readInstalledVersion(projectRoot,VERSION),
     needsRestart:false,
+    promptRestart:false,
+    canRestart,
     autoUpdate:savedUpdate.autoUpdate,
     message:''
   };
@@ -167,11 +170,15 @@ export async function service(port,alive,ready,quit,options={}){
         });
         const nextVersion=res.status==='updated'?res.latestVersion:readInstalledVersion(projectRoot,VERSION);
         const showMessage=force || res.status==='updated';
+        const needsRestart=Boolean(res.needsRestart);
+        const shouldPrompt=res.status==='updated' && needsRestart && promptedVersion!==nextVersion;
+        if(shouldPrompt)promptedVersion=nextVersion;
         setUpdateInfo({
           version:nextVersion,
           phase:res.status==='skipped'?'idle':res.status,
           latestVersion:res.latestVersion||nextVersion,
-          needsRestart:Boolean(res.needsRestart),
+          needsRestart,
+          promptRestart:shouldPrompt?true:updateInfo.promptRestart,
           message:showMessage?describeUpdateResult(res):''
         });
         if(res.status==='updated' && res.viewChanged){
@@ -211,6 +218,11 @@ export async function service(port,alive,ready,quit,options={}){
           autoUpdate:m.autoUpdate,
           message:m.autoUpdate?'已开启自动更新':'已关闭自动更新'
         });
+      }
+      if(m.dismissRestart) setUpdateInfo({promptRestart:false});
+      if(m.restartApp){
+        setUpdateInfo({phase:'restarting',promptRestart:false,message:'正在重启应用…'});
+        return stop(42);
       }
       if(m.checkUpdate) void triggerUpdate(true);
       if(m.pending) {
@@ -259,11 +271,11 @@ export async function service(port,alive,ready,quit,options={}){
     } catch { /* Codex may still be starting. Retry on the next poll. */ }
     if(!stopped) timer=setTimeout(poll, clients.size?1200:3000);
   }
-  async function stop(){
+  async function stop(code=0){
     stopped=true;clearTimeout(timer);
     await Promise.allSettled([...clients.values()].map(c=>c.run(key+'?.remove()').finally(c.close)));
-    quit();
+    quit(code);
   }
-  process.once('SIGTERM',stop);process.once('SIGINT',stop);
+  process.once('SIGTERM',()=>stop(0));process.once('SIGINT',()=>stop(0));
   await poll();
 }
