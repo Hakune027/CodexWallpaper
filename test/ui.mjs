@@ -31,6 +31,7 @@ async function check(){
  api.tick();
  check(menuGap()>=0,'resized menu overlap');
  check(backing()==='rgb(34, 34, 34)','native backing');
+ check(css('[data-radix-menubar-content]').backgroundColor==='rgb(34, 34, 34)' && css('[data-radix-menubar-content]').backdropFilter==='none','native menubar menu');
  window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyB',ctrlKey:true,altKey:true}));
  check(!item('dialog').open&&!layer()&&!q('[data-cdw-clear]'),'unmodified without picture');
  check(item('.restart-toast').hidden,'toast hidden by default');
@@ -78,6 +79,7 @@ async function check(){
  q('#root').style.setProperty('--color-surface','#fff');
  api.tick();
  check(composer().backgroundColor.includes('0.86') && composer().backdropFilter==='blur(22px) saturate(1.6)','light glass');
+ check(css('[data-radix-menubar-content]').backgroundColor.includes('0.78') && css('[data-radix-menubar-content]').backdropFilter==='blur(22px) saturate(1.5)','light glass menubar menu');
  document.documentElement.className='dark';
  q('#root').style.removeProperty('--color-surface');
  api.tick();
@@ -90,14 +92,17 @@ async function check(){
  check(plate().content==='none' && composer().backgroundColor===clear && backing()===clear && item('.glass-options').hidden,'native composer with wallpaper');
  mode.value='frost';mode.dispatchEvent(new Event('change'));
  check(composer().backgroundColor===darkColor,'restore glass');
- for(const key of ['[data-app-shell-titlebar]','[data-code-block]','[data-markdown-copy]','.bg-user-message']){
+ for(const key of ['[data-app-shell-titlebar]','[data-code-block]','[data-markdown-copy]','.bg-user-message','[data-radix-menubar-content]','[data-radix-menu-content]','.menu-list']){
   const s=css(key);
   check(s.backgroundImage==='none' && s.backgroundColor.includes(' / 0.') && s.backdropFilter.includes('blur'),'glass '+key);
  }
+ check(css('[data-radix-menubar-content]').backgroundColor.includes('0.68') && css('[data-radix-menubar-content]').backdropFilter==='blur(20px) saturate(1.4)' && css('[data-radix-menubar-content]').borderRadius==='8px','dark glass menubar menu');
+ check(css('[data-radix-menubar-content] [role=separator]').backgroundColor.includes(' / 0.'),'glass menu separator');
  check(css('[data-markdown-copy]','::before').backgroundColor===clear,'code header backing');
  check(css('[role=dialog]').backgroundColor==='rgb(34, 34, 34)','dialog preserved');
  item('.toggle').click();
  check(composer().backgroundImage==='none' && composer().backgroundColor===clear,'restore composer');
+ check(css('[data-radix-menubar-content]').backgroundColor==='rgb(34, 34, 34)' && css('[data-radix-menubar-content]').backdropFilter==='none','restore menubar menu');
  check(!layer() && backing()==='rgb(34, 34, 34)' && css('[data-app-shell-fade]').backgroundImage!=='none','toggle');
  item('.toggle').click();
  for(const [k,v] of [['opacity',33],['blur',7],['position','top right'],['fit','contain']]){
@@ -147,7 +152,8 @@ const page=`<!doctype html><html class="dark"><style>
  body{margin:0;overflow:hidden}#root{display:flex;height:100vh;background:#222;--color-surface:#181818}
  nav{width:220px}main{flex:1}main,nav{background:#333}
  [role=menubar]{position:fixed;top:4px;left:0;width:260px;height:28px}
- [data-app-shell-surface-backing]::before,[role=dialog],[data-markdown-copy]::before,.footer::after{content:"";background:#222}
+ [data-app-shell-surface-backing]::before,[role=dialog],[data-markdown-copy]::before,.footer::after,.bg-codex-application-menu,[data-radix-menu-content],[data-radix-menubar-content] [role=separator]{content:"";background:#222}
+ .menu-list{background:var(--menu-background-color,#222);backdrop-filter:var(--menu-backdrop-filter,none)}
  [data-app-shell-fade],.footer::before,[data-code-block],[data-markdown-copy]{content:"";background:linear-gradient(#222,#333)}
  </style><body><div id="root"><nav><div role="menubar"></div></nav>
  <div data-app-shell-surface-backing></div>
@@ -158,7 +164,7 @@ const page=`<!doctype html><html class="dark"><style>
    <div data-code-block><div data-markdown-copy></div><div data-code-block-source></div></div>
    <div class="footer"><div data-thread-scroll-footer><div class="relative input-wrap"><div data-composer-layout data-composer-surface-variant></div></div></div></div>
   </div><div role="dialog"></div>
- </main></div><script>${mount.toString()};
+ </main></div><div data-radix-popper-content-wrapper><div role="menu" data-radix-menubar-content class="bg-codex-application-menu"><div role="separator"></div></div></div><div data-radix-popper-content-wrapper><div role="menu" data-radix-menu-content></div></div><div data-radix-popper-content-wrapper><div class="menu-list"></div></div><script>${mount.toString()};
  (${check.toString()})().catch(e=>e.message).then(x=>fetch('/result?'+encodeURIComponent(x)))</script>`;
 // On Windows the Edge launcher can return before the headless child writes stdout.
 const result=Promise.withResolvers();

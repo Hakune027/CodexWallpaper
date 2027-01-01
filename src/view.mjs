@@ -69,7 +69,46 @@ export function mount(initial, initialUpdate = null) {
   const glass='body:has(> .cdw-wallpaper-layer[data-input="frost"]) #root';
   const backing=glass+' .relative:has(> [data-composer-layout][data-composer-surface-variant])::before';
   style.textContent=`
-    body:has(> .cdw-wallpaper-layer){isolation:isolate}
+    body:has(> .cdw-wallpaper-layer){
+      isolation:isolate;
+      --cdw-base:var(--color-surface,Canvas);
+      --cdw-edge:color-mix(in srgb,currentColor 13%,transparent);
+      --cdw-menu-fallback:#181818;
+      --cdw-menu-alpha:68%;
+      --cdw-menu-blur:blur(20px) saturate(140%);
+      --cdw-menu-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 12%,transparent),
+        0 10px 32px rgb(0 0 0 / .36);
+    }
+    body:has(> .cdw-wallpaper-layer[data-tone="light"]){
+      --cdw-menu-fallback:#fff;
+      --cdw-menu-alpha:78%;
+      --cdw-menu-blur:blur(22px) saturate(150%);
+      --cdw-menu-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 10%,transparent),
+        0 10px 28px rgb(15 23 42 / .14);
+    }
+    body:has(> .cdw-wallpaper-layer),
+    body:has(> .cdw-wallpaper-layer) :is(#root,[data-theme]){
+      --menu-background-color:color-mix(in srgb,var(--color-surface,var(--cdw-menu-fallback)) var(--cdw-menu-alpha),transparent);
+      --menu-backdrop-filter:var(--cdw-menu-blur);
+      --menu-box-shadow:var(--cdw-menu-shadow);
+      --color-codex-application-menu:color-mix(in srgb,var(--color-surface,var(--cdw-menu-fallback)) var(--cdw-menu-alpha),transparent);
+      --color-token-dropdown-background:color-mix(in srgb,var(--color-surface,var(--cdw-menu-fallback)) var(--cdw-menu-alpha),transparent);
+      --model-picker-background:color-mix(in srgb,var(--color-surface,var(--cdw-menu-fallback)) var(--cdw-menu-alpha),transparent);
+      --app-shell-sidebar-popover-background:color-mix(in srgb,var(--color-surface,var(--cdw-menu-fallback)) var(--cdw-menu-alpha),transparent);
+    }
+    /* Secondary & dropdown menus (Radix portals mount directly under body). */
+    body:has(> .cdw-wallpaper-layer) :is(
+      [data-radix-menubar-content],
+      [data-radix-menu-content]:not([data-stacked]),
+      .bg-codex-application-menu,
+      [data-radix-popper-content-wrapper] > [role="menu"]:not([data-stacked])
+    ){
+      background:color-mix(in srgb,var(--color-surface,var(--cdw-menu-fallback)) var(--cdw-menu-alpha),transparent)!important;
+      backdrop-filter:var(--cdw-menu-blur)!important;
+      box-shadow:var(--cdw-menu-shadow)!important;
+    }
+    body:has(> .cdw-wallpaper-layer) [data-radix-menubar-content]{border-radius:8px!important}
+    body:has(> .cdw-wallpaper-layer) [data-radix-menubar-content] [role="separator"]{background-color:var(--cdw-edge)!important}
     [data-cdw-clear]{background-color:transparent!important}
     body:has(> .cdw-wallpaper-layer) #root {
       --cdw-base:var(--color-surface,Canvas);
