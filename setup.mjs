@@ -1,8 +1,8 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync,lstatSync,readdirSync,rmdirSync,unlinkSync,mkdtempSync,renameSync} from 'node:fs';
+import {existsSync,lstatSync,readdirSync,rmdirSync,unlinkSync,mkdtempSync,renameSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {describeUpdateResult,runUpdate} from './src/update.mjs';
+import {describeUpdateResult,parseVersion,readInstalledVersion,runUpdate} from './src/update.mjs';
 
 const project=dirname(fileURLToPath(import.meta.url));
 const exe=join(project,'ChatGPT.exe');
@@ -54,10 +54,14 @@ function install(){
   const icon=officialIcon();
   const stage=mkdtempSync(join(project,'.cw-build-'));
   const output=join(stage,'ChatGPT.exe');
+  const versionFile=join(stage,'AssemblyVersion.cs');
+  const ver=parseVersion(readInstalledVersion(project))||[0,0,0];
+  const asmVer=ver.join('.')+'.0';
   try{
     cleanupPreviousBuilds();
+    writeFileSync(versionFile,`[assembly: System.Reflection.AssemblyVersion("${asmVer}")]\n[assembly: System.Reflection.AssemblyFileVersion("${asmVer}")]\n`,'utf8');
     execFileSync(compiler,['/nologo','/codepage:65001','/target:winexe','/platform:x64','/optimize+',
-      '/win32icon:'+icon,'/out:'+output,'/reference:System.Windows.Forms.dll',join(project,'src','Launcher.cs')],{stdio:'inherit'});
+      '/win32icon:'+icon,'/out:'+output,'/reference:System.Windows.Forms.dll',join(project,'src','Launcher.cs'),versionFile],{stdio:'inherit'});
     checkLauncher();
     try{
       renameSync(output,exe);
@@ -75,6 +79,7 @@ function install(){
     }
   }finally{
     if(existsSync(output))unlinkSync(output);
+    if(existsSync(versionFile))unlinkSync(versionFile);
     rmdirSync(stage);
   }
   console.log('已生成便携版 '+exe);

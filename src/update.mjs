@@ -17,7 +17,10 @@ import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-export const VERSION = '1.0.3';
+const DEFAULT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const FALLBACK_VERSION = '1.0.3';
+
+export const VERSION = readInstalledVersion(DEFAULT_ROOT, FALLBACK_VERSION);
 export const REPO = 'Hakune027/CodexWallpaper';
 
 const ALLOWED_HOSTS = new Set([
@@ -33,6 +36,7 @@ const MAX_ZIP_BYTES = 20 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 
 const ALLOWED_ROOT_FILES = new Set([
+  'VERSION',
   'setup.mjs',
   'install.cmd',
   'uninstall.cmd',
@@ -51,8 +55,6 @@ const REQUIRED_CORE_FILES = [
   'src/update.mjs',
   'src/Launcher.cs'
 ];
-
-const DEFAULT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 export function parseVersion(tag) {
   if (typeof tag !== 'string') return null;
@@ -92,12 +94,42 @@ export function isAllowedUrl(rawUrl) {
 
 export function readInstalledVersion(root = DEFAULT_ROOT, fallback = VERSION) {
   try {
+    const file = join(root, 'VERSION');
+    const parsed = parseVersion(readFileSync(file, 'utf8'));
+    if (parsed) return formatVersion(parsed);
+  } catch {}
+  const stateVersion = loadUpdateState(root).installedVersion;
+  if (stateVersion) return stateVersion;
+  try {
     const file = join(root, 'src', 'update.mjs');
     const text = readFileSync(file, 'utf8');
     const match = text.match(/export\s+const\s+VERSION\s*=\s*['"]([^'"]+)['"]/);
     if (match && parseVersion(match[1])) return formatVersion(parseVersion(match[1]));
   } catch {}
   return fallback;
+}
+
+function writeInstalledVersion(root, version) {
+  const parsed = parseVersion(version);
+  if (!parsed) return;
+  const normalized = formatVersion(parsed);
+  const dest = join(root, 'VERSION');
+  assertRegularPath(dest, false);
+  try {
+    const existing = parseVersion(readFileSync(dest, 'utf8'));
+    if (existing && formatVersion(existing) === normalized) return;
+  } catch {}
+  const tmp = dest + '.' + process.pid + '.update.tmp';
+  try {
+    writeFileSync(tmp, normalized + '\n', 'utf8');
+    renameSync(tmp, dest);
+  } finally {
+    if (existsSync(tmp)) {
+      try {
+        unlinkSync(tmp);
+      } catch {}
+    }
+  }
 }
 
 function stateFile(root) {
@@ -109,6 +141,7 @@ export function loadUpdateState(root = DEFAULT_ROOT) {
     autoUpdate: true,
     checkedAt: 0,
     installedVersion: null,
+    pendingRestartVersion: null,
     lastStatus: 'idle',
     lastError: ''
   };
@@ -119,6 +152,9 @@ export function loadUpdateState(root = DEFAULT_ROOT) {
       autoUpdate: typeof raw.autoUpdate === 'boolean' ? raw.autoUpdate : true,
       checkedAt: Number.isFinite(raw.checkedAt) && raw.checkedAt >= 0 ? raw.checkedAt : 0,
       installedVersion: parseVersion(raw.installedVersion) ? formatVersion(parseVersion(raw.installedVersion)) : null,
+      pendingRestartVersion: parseVersion(raw.pendingRestartVersion)
+        ? formatVersion(parseVersion(raw.pendingRestartVersion))
+        : null,
       lastStatus: typeof raw.lastStatus === 'string' ? raw.lastStatus.slice(0, 64) : 'idle',
       lastError: typeof raw.lastError === 'string' ? raw.lastError.slice(0, 240) : ''
     };
@@ -580,20 +616,24 @@ export async function runUpdate({
   }
 
   if (!release.hasUpdate) {
+    const pendingRestart = Boolean(
+      state.pendingRestartVersion &&
+        state.pendingRestartVersion === diskVersion &&
+        diskVersion !== VERSION &&
+        parseVersion(diskVersion) &&
+        compareVersions(diskVersion, VERSION) > 0
+    );
     saveUpdateState(root, {
       checkedAt: Date.now(),
+      pendingRestartVersion: pendingRestart ? state.pendingRestartVersion : null,
       lastStatus: release.status,
       lastError: ''
     });
-    const pendingRestart =
-      diskVersion !== VERSION &&
-      parseVersion(diskVersion) &&
-      compareVersions(diskVersion, VERSION) > 0;
     return {
       status: pendingRestart ? 'updated' : release.status,
       currentVersion: diskVersion,
       latestVersion: release.latestVersion || diskVersion,
-      needsRestart: Boolean(pendingRestart)
+      needsRestart: pendingRestart
     };
   }
 
@@ -629,6 +669,7 @@ export async function runUpdate({
     onProgress?.({phase: 'applying', currentVersion: diskVersion, latestVersion: release.latestVersion});
     const extractedRoot = await extractZipSafely(zipPath, extractDir);
     const applied = applyReleaseDir(extractedRoot, root);
+    writeInstalledVersion(root, release.latestVersion);
 
     let rebuilt = false;
     const hasExe = existsSync(join(root, 'ChatGPT.exe'));
@@ -638,10 +679,15 @@ export async function runUpdate({
       rebuilt = true;
     }
 
-    const needsRestart = applied.launcherChanged || applied.coreChanged;
+    const hadPendingRestart = Boolean(
+      state.pendingRestartVersion &&
+        compareVersions(state.pendingRestartVersion, VERSION) > 0
+    );
+    const needsRestart = applied.launcherChanged || applied.coreChanged || hadPendingRestart;
     saveUpdateState(root, {
       checkedAt: Date.now(),
       installedVersion: release.latestVersion,
+      pendingRestartVersion: needsRestart ? release.latestVersion : null,
       lastStatus: 'updated',
       lastError: ''
     });

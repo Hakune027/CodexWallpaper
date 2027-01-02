@@ -140,7 +140,7 @@ try {
   makeZip([{name: '../escaped.txt', content: 'nope'}], badZip);
   await assert.rejects(extractZipSafely(badZip, join(root, 'bad-extract')), /越界/);
 
-  // 4b. Full release update
+  // 4b. Full release update (view-only release via standalone VERSION file, source version untouched)
   const project = join(root, 'app');
   fs.mkdirSync(join(project, 'src'), {recursive: true});
   fs.mkdirSync(join(project, 'data'), {recursive: true});
@@ -156,20 +156,18 @@ try {
   const nextTag = 'v' + nextVersion;
   const releaseZip = join(root, `release-${nextTag}.zip`);
   const prefix = 'Hakune027-CodexWallpaper-abc1234/';
-  const nextUpdateSrc = fs
-    .readFileSync(join(project, 'src', 'update.mjs'), 'utf8')
-    .replace(/export\s+const\s+VERSION\s*=\s*['"][^'"]+['"]/, `export const VERSION = '${nextVersion}'`);
   const nextViewSrc = fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8') + `\n// release ${nextVersion}\n`;
   const lfSetup = fs.readFileSync(join(project, 'setup.mjs'), 'utf8').replace(/\r\n/g, '\n');
   fs.writeFileSync(join(project, 'setup.mjs'), lfSetup, 'utf8');
   const crlfSetup = lfSetup.replace(/\n/g, '\r\n');
   makeZip(
     [
+      {name: prefix + 'VERSION', content: nextVersion + '\n'},
       {name: prefix + 'setup.mjs', content: crlfSetup},
       {name: prefix + 'src/main.mjs', content: fs.readFileSync(join(project, 'src', 'main.mjs'))},
       {name: prefix + 'src/run.mjs', content: fs.readFileSync(join(project, 'src', 'run.mjs'))},
       {name: prefix + 'src/view.mjs', content: nextViewSrc},
-      {name: prefix + 'src/update.mjs', content: nextUpdateSrc},
+      {name: prefix + 'src/update.mjs', content: fs.readFileSync(join(project, 'src', 'update.mjs'))},
       {name: prefix + 'src/Launcher.cs', content: fs.readFileSync(join(project, 'src', 'Launcher.cs'))},
       {name: prefix + 'data/settings.json', content: '{"hacked":true}'}
     ],
@@ -177,23 +175,25 @@ try {
   );
   const zipBytes = fs.readFileSync(releaseZip);
 
+  let activeTag = nextTag;
+  let activeZipBytes = zipBytes;
   let calls = 0;
   const fetchImpl = async url => {
     calls++;
     if (url.endsWith('/releases/latest')) {
       return response(200, {
-        tag_name: nextTag,
+        tag_name: activeTag,
         draft: false,
         prerelease: false,
-        html_url: `https://github.com/Hakune027/CodexWallpaper/releases/tag/${nextTag}`,
-        zipball_url: `https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/${nextTag}`
+        html_url: `https://github.com/Hakune027/CodexWallpaper/releases/tag/${activeTag}`,
+        zipball_url: `https://api.github.com/repos/Hakune027/CodexWallpaper/zipball/${activeTag}`
       });
     }
-    if (url.includes(`/zipball/${nextTag}`)) {
-      return response(302, '', {location: `https://codeload.github.com/Hakune027/CodexWallpaper/legacy.zip/refs/tags/${nextTag}`});
+    if (url.includes(`/zipball/${activeTag}`)) {
+      return response(302, '', {location: `https://codeload.github.com/Hakune027/CodexWallpaper/legacy.zip/refs/tags/${activeTag}`});
     }
     if (url.includes('codeload.github.com')) {
-      return response(200, zipBytes);
+      return response(200, activeZipBytes);
     }
     throw Error('Unexpected URL: ' + url);
   };
@@ -210,28 +210,79 @@ try {
   assert.equal(res.status, 'updated');
   assert.equal(res.latestVersion, nextVersion);
   assert.equal(res.viewChanged, true);
+  assert.equal(res.coreChanged, false);
   assert.equal(res.launcherChanged, false);
+  assert.equal(res.needsRestart, false);
   assert.equal(res.rebuilt, false);
+  assert(res.updatedFiles.includes('VERSION'));
+  assert(res.updatedFiles.includes('src/view.mjs'));
+  assert(!res.updatedFiles.includes('src/update.mjs'));
+  assert(!res.updatedFiles.includes('src/Launcher.cs'));
   assert(!res.updatedFiles.includes('setup.mjs'));
   assert(!fs.readFileSync(join(project, 'setup.mjs'), 'utf8').includes('\r\n'));
   assert.deepEqual(phases, ['checking', 'downloading', 'applying']);
+  assert.equal(fs.readFileSync(join(project, 'VERSION'), 'utf8').trim(), nextVersion);
   assert.equal(readInstalledVersion(project), nextVersion);
   assert(fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8').includes(`// release ${nextVersion}`));
   assert.equal(fs.readFileSync(join(project, 'data', 'settings.json'), 'utf8'), userSettings);
   assert.equal(fs.readFileSync(join(project, 'photo.png'), 'utf8'), 'user-photo');
   assert.equal(loadUpdateState(project).installedVersion, nextVersion);
+  assert.equal(loadUpdateState(project).pendingRestartVersion, null);
 
-  // Second check immediately queries API again (no cooldown) and sees disk version is already nextVersion without re-downloading zip
+  // Second check after view-only update sees disk version is already nextVersion with no restart required
   const beforeCalls = calls;
   const upToDate = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
-  assert.equal(upToDate.status, 'updated'); // needsRestart since running module is VERSION while disk is nextVersion
+  assert.equal(upToDate.status, 'up-to-date');
+  assert.equal(upToDate.needsRestart, false);
   assert.equal(calls, beforeCalls + 1); // only API check, no zipball download
+
+  // 4c. Core update via source zipball (without VERSION file in zip) writes VERSION & sets needsRestart
+  const coreVersion = `${curParts[0]}.${curParts[1] + 2}.0`;
+  const coreTag = 'v' + coreVersion;
+  const coreZip = join(root, `release-${coreTag}.zip`);
+  const nextMainSrc = fs.readFileSync(join(project, 'src', 'main.mjs'), 'utf8') + `\n// core ${coreVersion}\n`;
+  makeZip(
+    [
+      {name: prefix + 'setup.mjs', content: fs.readFileSync(join(project, 'setup.mjs'))},
+      {name: prefix + 'src/main.mjs', content: nextMainSrc},
+      {name: prefix + 'src/run.mjs', content: fs.readFileSync(join(project, 'src', 'run.mjs'))},
+      {name: prefix + 'src/view.mjs', content: nextViewSrc},
+      {name: prefix + 'src/update.mjs', content: fs.readFileSync(join(project, 'src', 'update.mjs'))},
+      {name: prefix + 'src/Launcher.cs', content: fs.readFileSync(join(project, 'src', 'Launcher.cs'))}
+    ],
+    coreZip
+  );
+  activeTag = coreTag;
+  activeZipBytes = fs.readFileSync(coreZip);
+
+  const coreRes = await runUpdate({root: project, force: false, rebuild: 'auto', fetchImpl, allowProxyFallback: false});
+  assert.equal(coreRes.status, 'updated');
+  assert.equal(coreRes.coreChanged, true);
+  assert.equal(coreRes.launcherChanged, false);
+  assert.equal(coreRes.needsRestart, true);
+  assert.equal(fs.readFileSync(join(project, 'VERSION'), 'utf8').trim(), coreVersion);
+  assert.equal(readInstalledVersion(project), coreVersion);
+  assert.equal(loadUpdateState(project).pendingRestartVersion, coreVersion);
+
+  // Follow-up check before restarting still reports pending restart without re-downloading
+  const beforeCoreRecheck = calls;
+  const pendingRes = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
+  assert.equal(pendingRes.status, 'updated');
+  assert.equal(pendingRes.needsRestart, true);
+  assert.equal(calls, beforeCoreRecheck + 1);
+
+  // 4d. readInstalledVersion priority: VERSION file > data/update.json > fallback
+  fs.unlinkSync(join(project, 'VERSION'));
+  assert.equal(readInstalledVersion(project, '0.0.1'), coreVersion); // falls back to data/update.json installedVersion
+  fs.unlinkSync(join(project, 'data', 'update.json'));
+  assert.equal(readInstalledVersion(project, '0.0.1'), '0.0.1'); // falls back to fallback
 
   // Disabling autoUpdate prevents background checks
   saveUpdateState(project, {autoUpdate: false, checkedAt: 0});
+  const beforeDisabled = calls;
   const disabled = await runUpdate({root: project, force: false, fetchImpl, allowProxyFallback: false});
   assert.equal(disabled.status, 'disabled');
-  assert.equal(calls, beforeCalls + 1);
+  assert.equal(calls, beforeDisabled);
 
   console.log('PASS: release semver, host allowlist, Zip Slip guard, full update apply and data preservation');
 } finally {

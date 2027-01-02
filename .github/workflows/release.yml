@@ -74,7 +74,7 @@ jobs:
           };
 
           const updateSrc = fs.readFileSync('src/update.mjs', 'utf8');
-          const fileMatch = updateSrc.match(/export\s+const\s+VERSION\s*=\s*['"](\d+)\.(\d+)\.(\d+)['"]/);
+          const fileMatch = updateSrc.match(/(?:export\s+const\s+VERSION|const\s+FALLBACK_VERSION)\s*=\s*['"](\d+)\.(\d+)\.(\d+)['"]/);
           let cur = fileMatch ? [Number(fileMatch[1]), Number(fileMatch[2]), Number(fileMatch[3])] : [0, 0, 0];
 
           const tags = execFileSync('git', ['tag', '-l'], { encoding: 'utf8' })
@@ -154,18 +154,7 @@ jobs:
             }
           }
 
-          const updatePath = path.join(stageDir, 'src', 'update.mjs');
-          const updateSrc = fs.readFileSync(updatePath, 'utf8').replace(
-            /export\s+const\s+VERSION\s*=\s*['"]\d+\.\d+\.\d+['"]/,
-            `export const VERSION = '${version}'`
-          );
-          fs.writeFileSync(updatePath, updateSrc, 'utf8');
-
-          const launcherPath = path.join(stageDir, 'src', 'Launcher.cs');
-          const launcherSrc = fs.readFileSync(launcherPath, 'utf8')
-            .replace(/AssemblyVersion\("\d+\.\d+\.\d+\.\d+"\)/, `AssemblyVersion("${version}.0")`)
-            .replace(/AssemblyFileVersion\("\d+\.\d+\.\d+\.\d+"\)/, `AssemblyFileVersion("${version}.0")`);
-          fs.writeFileSync(launcherPath, launcherSrc, 'utf8');
+          fs.writeFileSync(path.join(stageDir, 'VERSION'), `${version}\n`, 'utf8');
 
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `stage_dir=${stageDir}\n`);
           '@ | node

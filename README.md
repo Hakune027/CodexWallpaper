@@ -56,6 +56,6 @@ node test/ui.mjs
 
 1. 将改动推送到 `main` 分支；
 2. 打开 GitHub 仓库的 **Actions → Release → Run workflow**，选择 `patch` / `minor` / `major`（基于已有最新 Tag 自动递增），或选 `custom` 填写指定版本号；
-3. 工作流会在 Windows 环境跑完测试，在临时打包目录写入目标版本号并生成 `CodexWallpaper-vX.Y.Z.zip` 附件，然后直接对当前提交打 `vX.Y.Z` 标签并发布正式 Release——**不会往 `main` 分支推送任何版本号 commit**。客户端会自动优先下载该 Release 附件完成更新。
+3. 工作流会在 Windows 环境跑完测试，在临时打包目录写入独立的 `VERSION` 文件（已被 `.gitignore` 忽略，不修改源码）并生成 `CodexWallpaper-vX.Y.Z.zip` 附件，然后直接对当前提交打 `vX.Y.Z` 标签并发布正式 Release——**不会往 `main` 分支推送任何版本号 commit**。客户端会自动优先下载该 Release 附件完成更新。
 
-也可以手动更新 `src/update.mjs` 中的 `VERSION` 并创建对应 Tag（如 `v1.0.1`）的正式 Release。
+也可以手动创建对应 Tag（如 `v1.0.1`）的正式 Release。
