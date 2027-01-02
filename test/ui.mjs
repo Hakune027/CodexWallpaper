@@ -69,16 +69,25 @@ async function check(){
  check(backing()===clear && css('main').backgroundColor===clear,'main backing');
  check(css('[data-app-shell-fade]').backgroundImage==='none','header fade');
  check(css('.footer','::after').backgroundColor===clear && css('.footer','::before').backgroundImage==='none','footer backing');
- const composer=()=>css('[data-composer-layout]');
+ const composer=()=>css('.input-wrap > [data-composer-layout]');
  const darkColor=composer().backgroundColor;
  const plate=()=>css('.input-wrap','::before');
+ const homeRoot=()=>css('.home-wrap > [data-composer-layout]');
+ const homeBody=()=>css('.home-wrap [data-composer-body]');
+ const homePlate=()=>css('.home-wrap > [data-composer-layout]','::before');
+ const inlineComposer=()=>css('.inline-wrap > [data-composer-layout]');
  check(darkColor.includes('0.48') && composer().backdropFilter==='blur(16px) saturate(1.28)','dark glass');
  check(composer().filter==='none' && plate().pointerEvents==='none','sharp controls and unobstructed input');
  check(plate().backgroundColor==='rgb(24, 24, 24)' && plate().backgroundImage.includes('data:image/webp') && plate().backgroundAttachment.includes('fixed'),'wallpaper between glass and transcript');
+ check(homeRoot().backgroundColor===clear && homeRoot().backdropFilter==='none' && homeRoot().boxShadow==='none','home composer wrapper stays transparent without square corners');
+ check(homeBody().backgroundColor.includes('0.48') && homeBody().backdropFilter==='blur(16px) saturate(1.28)' && homeBody().zIndex==='10','home composer body gets frosted glass');
+ check(css('.home-wrap','::before').content==='none' && homePlate().backgroundColor==='rgb(24, 24, 24)' && homePlate().backgroundImage.includes('data:image/webp') && homePlate().zIndex==='1' && homePlate().borderRadius==='22px','home composer backing matches rounded body');
+ check(inlineComposer().backgroundColor===clear && inlineComposer().backdropFilter==='none' && css('.inline-wrap','::before').content==='none','inline composer stays clear');
  document.documentElement.className='light';
  q('#root').style.setProperty('--color-surface','#fff');
  api.tick();
  check(composer().backgroundColor.includes('0.86') && composer().backdropFilter==='blur(22px) saturate(1.6)','light glass');
+ check(homeBody().backgroundColor.includes('0.86') && homeBody().backdropFilter==='blur(22px) saturate(1.6)','light home glass');
  check(css('[data-radix-menubar-content]').backgroundColor.includes('0.78') && css('[data-radix-menubar-content]').backdropFilter==='blur(22px) saturate(1.5)','light glass menubar menu');
  document.documentElement.className='dark';
  q('#root').style.removeProperty('--color-surface');
@@ -89,9 +98,9 @@ async function check(){
  check(transparency.value==='52' && blur.value==='16','theme defaults');
  check(mode.value==='frost' && mode.selectedOptions[0].textContent==='通透磨砂' && css('.footer','::before').backdropFilter==='none','glass without footer band');
  mode.value='native';mode.dispatchEvent(new Event('change'));
- check(plate().content==='none' && composer().backgroundColor===clear && backing()===clear && item('.glass-options').hidden,'native composer with wallpaper');
+ check(plate().content==='none' && homePlate().content==='none' && composer().backgroundColor===clear && homeBody().backgroundColor===clear && backing()===clear && item('.glass-options').hidden,'native composer with wallpaper');
  mode.value='frost';mode.dispatchEvent(new Event('change'));
- check(composer().backgroundColor===darkColor,'restore glass');
+ check(composer().backgroundColor===darkColor && homeBody().backgroundColor===darkColor,'restore glass');
  for(const key of ['[data-app-shell-titlebar]','[data-code-block]','[data-markdown-copy]','.bg-user-message','[data-radix-menubar-content]','[data-radix-menu-content]','.menu-list']){
   const s=css(key);
   check(s.backgroundImage==='none' && s.backgroundColor.includes(' / 0.') && s.backdropFilter.includes('blur'),'glass '+key);
@@ -115,7 +124,7 @@ async function check(){
  check(composer().backdropFilter.startsWith('blur(0px)'),'no glass blur');
  adjust(transparency,65);
  adjust(blur,28);
- check(composer().backgroundColor.includes('0.35') && composer().backdropFilter.startsWith('blur(28px)') && !item('.glass-options').hidden,'preview custom glass');
+ check(composer().backgroundColor.includes('0.35') && composer().backdropFilter.startsWith('blur(28px)') && homeBody().backgroundColor.includes('0.35') && homeBody().backdropFilter.startsWith('blur(28px)') && !item('.glass-options').hidden,'preview custom glass');
  check(layer().firstChild.style.opacity==='0.33' && layer().firstChild.style.filter==='blur(7px)','unchanged wallpaper');
  item('.primary').click();
  const state=api.tick().pending;
@@ -162,7 +171,9 @@ const page=`<!doctype html><html class="dark"><style>
   <div class="thread-scroll-container">
    <div class="bg-user-message"></div>
    <div data-code-block><div data-markdown-copy></div><div data-code-block-source></div></div>
-   <div class="footer"><div data-thread-scroll-footer><div class="relative input-wrap"><div data-composer-layout data-composer-surface-variant></div></div></div></div>
+   <div class="footer"><div data-thread-scroll-footer><div class="relative input-wrap"><div data-composer-layout="multiline" data-composer-surface-variant="default"><div data-composer-body></div></div></div></div></div>
+   <div class="relative home-wrap"><div data-composer-layout="multiline" data-composer-surface-variant="default" style="--composer-border-radius:22px"><div data-composer-body data-composer-layout="multiline" style="border-radius:22px"></div></div></div>
+   <div class="relative inline-wrap"><div data-composer-layout="multiline" data-composer-surface-variant="inline"><div data-composer-body></div></div></div>
   </div><div role="dialog"></div>
  </main></div><div data-radix-popper-content-wrapper><div role="menu" data-radix-menubar-content class="bg-codex-application-menu"><div role="separator"></div></div></div><div data-radix-popper-content-wrapper><div role="menu" data-radix-menu-content></div></div><div data-radix-popper-content-wrapper><div class="menu-list"></div></div><script>${mount.toString()};
  (${check.toString()})().catch(e=>e.message).then(x=>fetch('/result?'+encodeURIComponent(x)))</script>`;

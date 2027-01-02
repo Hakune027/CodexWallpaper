@@ -65,9 +65,14 @@ export function mount(initial, initialUpdate = null) {
   image.style.cssText='display:block;width:100%;height:100%;max-width:none;pointer-events:none;';
   image.alt=''; image.draggable=false;
   const style=el('style',D.head,'cdw-wallpaper-css');
-  const composer=':is(.composer-surface-chrome,[data-composer-layout][data-composer-surface-variant],[data-testid="composer"])';
+  const composerRoot='[data-composer-layout][data-composer-surface-variant]:not([data-composer-surface-variant="inline"])';
+  const threadComposer=composerRoot+':not(:has([data-composer-body][data-composer-layout]))';
+  const homeComposer=composerRoot+':has([data-composer-body][data-composer-layout])';
+  const homeBody=composerRoot+' [data-composer-body][data-composer-layout]';
+  const composer=`:is(.composer-surface-chrome,${threadComposer},${homeBody},[data-testid="composer"])`;
   const glass='body:has(> .cdw-wallpaper-layer[data-input="frost"]) #root';
-  const backing=glass+' .relative:has(> [data-composer-layout][data-composer-surface-variant])::before';
+  const threadBacking=`.relative:has(> ${composerRoot}):not(:has(> [data-composer-layout] [data-composer-body][data-composer-layout]))`;
+  const backing=`${glass} :is(${threadBacking},${homeComposer})::before`;
   style.textContent=`
     body:has(> .cdw-wallpaper-layer){
       isolation:isolate;
@@ -158,11 +163,19 @@ export function mount(initial, initialUpdate = null) {
        even while it scrolls underneath the stationary composer. */
     ${backing}{
       content:"";position:absolute;inset:0;pointer-events:none;
-      border-radius:var(--composer-radius,22px);
+      border-radius:var(--composer-border-radius,var(--composer-radius,22px));
       background-color:var(--cdw-base);
       background-repeat:no-repeat;
       background-attachment:fixed;
     }
+    ${glass} ${threadBacking}:has(> [data-composer-radius-variant="large"])::before{
+      border-radius:calc(var(--spacing,4px) * 7);
+    }
+    ${glass} ${threadBacking}:has(> [data-composer-radius-variant="compact"])::before{
+      border-radius:var(--radius-lg,8px);
+    }
+    ${glass} ${homeComposer}::before{z-index:1}
+    ${glass} ${homeBody}{z-index:10}
     ${glass} ${composer}{
       position:relative;
       background:rgb(15 17 24 / var(--cdw-alpha,.48))!important;
