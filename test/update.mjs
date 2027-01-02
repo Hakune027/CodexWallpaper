@@ -160,7 +160,9 @@ try {
     .readFileSync(join(project, 'src', 'update.mjs'), 'utf8')
     .replace(/export\s+const\s+VERSION\s*=\s*['"][^'"]+['"]/, `export const VERSION = '${nextVersion}'`);
   const nextViewSrc = fs.readFileSync(join(project, 'src', 'view.mjs'), 'utf8') + `\n// release ${nextVersion}\n`;
-  const crlfSetup = fs.readFileSync(join(project, 'setup.mjs'), 'utf8').replace(/\r?\n/g, '\r\n');
+  const lfSetup = fs.readFileSync(join(project, 'setup.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(join(project, 'setup.mjs'), lfSetup, 'utf8');
+  const crlfSetup = lfSetup.replace(/\n/g, '\r\n');
   makeZip(
     [
       {name: prefix + 'setup.mjs', content: crlfSetup},
